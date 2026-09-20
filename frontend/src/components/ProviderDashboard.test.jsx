@@ -10,6 +10,10 @@ vi.mock('../api', () => ({
     retireNode: vi.fn(),
     addAvailability: vi.fn(),
   },
+  // Not part of `api` -- the printed run command needs the backend's real
+  // WebSocket address, and a whole-module mock that omits it renders
+  // undefined() and blows up the component.
+  workerWsUrl: () => 'wss://backend.example.com/worker',
 }))
 import { api } from '../api'
 
@@ -395,4 +399,71 @@ test('a failed addAvailability call shows the real error, not a silent failure',
   fireEvent.click(screen.getByRole('button', { name: /add window/i }))
 
   expect(await screen.findByText(/window_end must be after window_start/i)).toBeInTheDocument()
+})
+
+// --- platform-correct setup instructions --------------------------------
+// The printed commands were macOS/Linux only, which silently excluded every
+// Windows provider: `python3` does not exist there and virtualenvs live in
+// .venv\Scripts, so following them verbatim produced "Python was not found"
+// and "not recognized as the name of a cmdlet" -- errors naming none of the
+// actual cause. The worker itself runs fine on Windows.
+
+test('the enrollment setup snippet offers Windows commands, not just Unix ones', async () => {
+  api.providerDashboard.mockResolvedValue(dashboardWithNoNodes())
+  render(<ProviderDashboard />)
+  fireEvent.click(await screen.findByRole('button', { name: /enroll a node/i }))
+
+  // Unix by default in jsdom (navigator.platform is not Windows).
+  expect(screen.getByText(/python3 -m venv/)).toBeInTheDocument()
+
+  fireEvent.click(screen.getAllByRole('button', { name: /^Windows$/ })[0])
+
+  expect(screen.getByText(/\.venv\\Scripts\\pip/)).toBeInTheDocument()
+  expect(screen.queryByText(/python3 -m venv/)).not.toBeInTheDocument()
+})
+
+test('the setup snippet cds into the project, since nothing else works from $HOME', async () => {
+  // Both commands are relative to the repo. Run from the home directory --
+  // where a terminal opens -- pip reports "Could not open requirements
+  // file", which says nothing about the working directory being wrong.
+  api.providerDashboard.mockResolvedValue(dashboardWithNoNodes())
+  render(<ProviderDashboard />)
+  fireEvent.click(await screen.findByRole('button', { name: /enroll a node/i }))
+
+  expect(screen.getByText(/cd ~\/NODEVA/)).toBeInTheDocument()
+})
+
+test('the offline run command includes --url, pointing at THIS deployment', async () => {
+  // Omitting it silently falls back to run_worker.py's local-dev default, so
+  // a provider on a deployed site connects to their own localhost, whose
+  // database has never heard of the node, and the handshake is refused.
+  api.providerDashboard.mockResolvedValue(dashboardWithOneNode({ online: false, status: 'enrolling' }))
+  render(<ProviderDashboard />)
+
+  expect(await screen.findByText(/--url wss:\/\/backend\.example\.com\/worker/)).toBeInTheDocument()
+})
+
+test('the offline run command is available for Windows too', async () => {
+  api.providerDashboard.mockResolvedValue(dashboardWithOneNode({ online: false, status: 'enrolling' }))
+  render(<ProviderDashboard />)
+  await screen.findByText(/run_worker\.py/)
+
+  fireEvent.click(screen.getAllByRole('button', { name: /^Windows$/ })[0])
+
+  expect(screen.getByText(/\.venv\\Scripts\\python worker\\run_worker\.py/)).toBeInTheDocument()
+})
+
+test('one platform choice applies to every snippet in the enroll form', async () => {
+  // Independently-toggled blocks would let a provider switch step 1 to
+  // Windows, follow it, then hit a Unix command in step 2 -- the exact
+  // stumble this is meant to remove.
+  api.providerDashboard.mockResolvedValue(dashboardWithNoNodes())
+  render(<ProviderDashboard />)
+  fireEvent.click(await screen.findByRole('button', { name: /enroll a node/i }))
+
+  fireEvent.click(screen.getAllByRole('button', { name: /^Windows$/ })[0])
+
+  expect(screen.getByText(/\.venv\\Scripts\\pip/)).toBeInTheDocument()
+  expect(screen.getByText(/\.venv\\Scripts\\python -c/)).toBeInTheDocument()
+  expect(screen.queryByText(/\.venv\/bin\//)).not.toBeInTheDocument()
 })

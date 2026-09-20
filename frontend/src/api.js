@@ -4,6 +4,20 @@
 
 const BASE = import.meta.env.VITE_API_URL ?? 'http://localhost:3100'
 
+/**
+ * The WebSocket URL a provider's worker must dial, derived from whichever
+ * backend THIS build talks to.
+ *
+ * run_worker.py's --url defaults to a local dev backend, which is silently
+ * wrong for anyone using a deployed site: the worker connects to localhost,
+ * whose database has never heard of their node, and the handshake is
+ * refused. Printing the correct URL alongside the command removes the guess
+ * -- the page already knows the answer.
+ */
+export function workerWsUrl() {
+  return `${BASE.replace(/^http/, 'ws')}/worker`
+}
+
 class ApiError extends Error {
   constructor(status, body) {
     super(body?.error ?? `request failed with ${status}`)

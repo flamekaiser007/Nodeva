@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { api } from '../api'
+import { api, workerWsUrl } from '../api'
 import { toDatetimeLocalValue } from '../lib/datetime'
 
 function paise(p) { return `₹${(p / 100).toFixed(2)}` }
@@ -182,6 +182,7 @@ function Stat({ label, value }) {
 
 function NodeCard({ node, onRetired }) {
   const gpu = node.heartbeat?.gpu
+  const [isWindows, setIsWindows] = useState(defaultIsWindows)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState(null)
 
@@ -260,11 +261,13 @@ function NodeCard({ node, onRetired }) {
             Offline. Run this on the machine to bring it online (needs the
             same identity you enrolled with):
           </p>
-          <pre className="overflow-x-auto rounded bg-neutral-900 p-2 text-neutral-100">
-{`.venv/bin/python worker/run_worker.py \\
+          <PlatformSnippet isWindows={isWindows} setIsWindows={setIsWindows}
+            unix={`.venv/bin/python worker/run_worker.py \\
   --node-id ${node.node_id} \\
-  --price-paise-hr ${node.price_paise_hr}`}
-          </pre>
+  --price-paise-hr ${node.price_paise_hr} \\
+  --url ${workerWsUrl()}`}
+            windows={`.venv\\Scripts\\python worker\\run_worker.py --node-id ${node.node_id} --price-paise-hr ${node.price_paise_hr} --url ${workerWsUrl()}`}
+          />
         </div>
       )}
       {node.hardware_mismatch && <HardwareMismatchNotice mismatches={node.hardware_mismatch} />}
@@ -366,6 +369,8 @@ function HardwareMismatchNotice({ mismatches }) {
 }
 
 function EnrollNodeForm({ onEnrolled }) {
+  // One platform choice for BOTH snippets below -- see PlatformSnippet.
+  const [isWindows, setIsWindows] = useState(defaultIsWindows)
   const [pubKey, setPubKey] = useState('')
   // Empty, not pre-filled with a plausible-looking example -- these used to
   // default to 'RTX 4090' / 24 / 16 / 32 / 43, real values a provider could
@@ -469,21 +474,26 @@ function EnrollNodeForm({ onEnrolled }) {
   return (
     <form onSubmit={submit} className="grid gap-3 rounded-lg border border-neutral-200 bg-white p-4">
       <p className="text-xs text-neutral-500">
-        From the <code>NODEVA</code> project folder you cloned on the
-        machine you're sharing, set up the worker's environment ONCE:
+        On the machine you're sharing, set up the worker's environment ONCE.
+        Replace the path if you cloned <code>NODEVA</code> somewhere else --
+        every command below runs from inside that folder:
       </p>
-      <pre className="overflow-x-auto rounded bg-neutral-900 p-2 text-xs text-neutral-100">
-{`python3 -m venv .venv
+      <PlatformSnippet isWindows={isWindows} setIsWindows={setIsWindows}
+        unix={`cd ~/NODEVA
+python3 -m venv .venv
 .venv/bin/pip install -r worker/requirements.txt`}
-      </pre>
+        windows={`cd ~\\NODEVA
+python -m venv .venv
+.venv\\Scripts\\pip install -r worker\\requirements.txt`}
+      />
       <p className="text-xs text-neutral-500">
         Then run this and paste its output below (the worker generates and
         keeps the private key -- it never leaves that machine). This also
         detects and fills in your real GPU model, VRAM, CPU cores, and
         RAM, so you don't have to type them in by hand:
       </p>
-      <pre className="overflow-x-auto rounded bg-neutral-900 p-2 text-xs text-neutral-100">
-{`.venv/bin/python -c "
+      <PlatformSnippet isWindows={isWindows} setIsWindows={setIsWindows}
+        unix={`.venv/bin/python -c "
 import sys; sys.path.insert(0, 'worker')
 import json
 from pathlib import Path
@@ -492,7 +502,10 @@ from nodeva_worker.hardware import describe_this_machine
 ident = NodeIdentity.load_or_create(Path('~/.nodeva/node.pem'))
 print(json.dumps({'public_key_hex': ident.public_key_raw().hex(), **describe_this_machine()}))
 "`}
-      </pre>
+        // One line on purpose: PowerShell's `>>` continuation mangles
+        // Python's indentation, so a pasted multi-line -c never runs.
+        windows={`.venv\\Scripts\\python -c "import sys; sys.path.insert(0, 'worker'); import json; from pathlib import Path; from nodeva_worker.identity import NodeIdentity; from nodeva_worker.hardware import describe_this_machine; ident = NodeIdentity.load_or_create(Path('~/.nodeva/node.pem')); print(json.dumps({'public_key_hex': ident.public_key_raw().hex(), **describe_this_machine()}))"`}
+      />
       <input required placeholder="paste the command's output here" value={pubKey}
         onChange={(e) => handlePaste(e.target.value)}
         className="rounded border border-neutral-300 px-2 py-1 font-mono text-sm" />
@@ -533,6 +546,42 @@ print(json.dumps({'public_key_hex': ident.public_key_raw().hex(), **describe_thi
         {busy ? 'Enrolling…' : 'Enroll this machine'}
       </button>
     </form>
+  )
+}
+
+// The setup instructions are NOT portable, and printing only the Unix form
+// silently excluded every Windows provider: `python3` does not exist there,
+// virtualenvs live in .venv\Scripts rather than .venv/bin, and the resulting
+// errors ("Python was not found", "not recognized as the name of a cmdlet")
+// name none of that. The worker itself runs fine on Windows -- only these
+// printed commands ever stood in the way. Defaults to the platform the
+// browser reports, since a provider is normally reading this ON the machine
+// they are about to share, but stays switchable for when they aren't.
+// Controlled, so that several snippets on one screen share a single choice.
+// Two independently-toggled blocks would let a provider switch the first
+// step to Windows, follow it, and then hit a Unix command in the second --
+// the same stumble this whole component exists to remove.
+function defaultIsWindows() {
+  return typeof navigator !== 'undefined' && /win/i.test(navigator.platform ?? '');
+}
+
+function PlatformSnippet({ unix, windows, isWindows, setIsWindows }) {
+  return (
+    <div className="grid gap-1">
+      <div className="flex gap-1 text-xs">
+        <button type="button" onClick={() => setIsWindows(false)}
+          className={`rounded px-2 py-0.5 ${!isWindows ? 'bg-neutral-800 text-white' : 'bg-neutral-200 text-neutral-600'}`}>
+          macOS / Linux
+        </button>
+        <button type="button" onClick={() => setIsWindows(true)}
+          className={`rounded px-2 py-0.5 ${isWindows ? 'bg-neutral-800 text-white' : 'bg-neutral-200 text-neutral-600'}`}>
+          Windows
+        </button>
+      </div>
+      <pre className="overflow-x-auto rounded bg-neutral-900 p-2 text-xs text-neutral-100">
+        {isWindows ? windows : unix}
+      </pre>
+    </div>
   )
 }
 
