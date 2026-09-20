@@ -36,3 +36,8 @@ backups/
 
 # os
 .DS_Store
+
+# Python packaging build artifacts
+*.egg-info/
+build/
+dist/
