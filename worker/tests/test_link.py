@@ -49,6 +49,21 @@ class FakeIdentity:
         raise AssertionError("status query / release must not sign anything")
 
 
+@pytest.fixture(autouse=True)
+def no_ambient_docker(monkeypatch):
+    """Keep _resource_limits' ceilings under each test's control.
+
+    docker_capacity() shells out to a REAL daemon, so without this these
+    tests would assert different things depending on whether the machine
+    running them happens to have docker, and on how much that docker was
+    given -- passing locally and clamping unexpectedly in CI, whose worker
+    job does have a daemon. Tests that care about the docker ceiling
+    override this themselves.
+    """
+    import nodeva_worker.link as link_module
+    monkeypatch.setattr(link_module, "docker_capacity", lambda: (None, None))
+
+
 @pytest.fixture
 def link(tmp_path):
     store = ReservationStore(tmp_path / "res.sqlite")
@@ -409,3 +424,50 @@ def test_a_rejection_without_a_reason_still_produces_a_usable_message(link):
 
     with pytest.raises(NodeRejected, match="REJECT"):
         run(link._authenticate(NoReasonWs()))
+
+
+def test_the_docker_daemons_smaller_limits_win_over_the_hosts(monkeypatch, caplog):
+    # The live failure: an 8-core/8GB Mac whose Docker Desktop VM offers
+    # less. Clamping only against the host produced `--cpus 8.0`, which the
+    # daemon rejects outright (exit 125), so the node could not start ANY
+    # container -- while its logs claimed the cap had been handled.
+    import nodeva_worker.link as link_module
+    monkeypatch.setattr(link_module, "detect_ram_mb", lambda: 8192)
+    monkeypatch.setattr(link_module, "detect_cpu_cores", lambda: 8)
+    monkeypatch.setattr(link_module, "docker_capacity", lambda: (4, 2048))
+
+    with caplog.at_level(logging.WARNING):
+        limits = _resource_limits({"memory_mb": 8192, "cpus": 8})
+
+    assert limits["cpus"] == 4.0, "the daemon only has 4"
+    assert limits["memory_mb"] == 2048, "the daemon only has 2GB"
+    assert "docker daemon" in caplog.text
+
+
+def test_the_host_still_binds_when_it_is_the_smaller_ceiling(monkeypatch):
+    # A Linux provider running docker natively: the daemon reports the whole
+    # machine, so the OS headroom is what limits a job.
+    import nodeva_worker.link as link_module
+    monkeypatch.setattr(link_module, "detect_ram_mb", lambda: 8192)
+    monkeypatch.setattr(link_module, "detect_cpu_cores", lambda: 8)
+    monkeypatch.setattr(link_module, "docker_capacity", lambda: (8, 8192))
+
+    limits = _resource_limits({"memory_mb": 8192, "cpus": 8})
+
+    assert limits["memory_mb"] == 7168, "8192 host total minus 1024 headroom"
+    assert limits["cpus"] == 8.0
+
+
+def test_an_unknown_docker_capacity_does_not_clamp_to_nothing(monkeypatch):
+    # docker_capacity returns (None, None) when docker cannot be asked. That
+    # must not be read as a zero ceiling, which would make every job
+    # unrunnable on a machine whose docker is merely not running yet.
+    import nodeva_worker.link as link_module
+    monkeypatch.setattr(link_module, "detect_ram_mb", lambda: 32768)
+    monkeypatch.setattr(link_module, "detect_cpu_cores", lambda: 16)
+    monkeypatch.setattr(link_module, "docker_capacity", lambda: (None, None))
+
+    limits = _resource_limits({"memory_mb": 8192, "cpus": 8})
+
+    assert limits["memory_mb"] == 8192
+    assert limits["cpus"] == 8.0

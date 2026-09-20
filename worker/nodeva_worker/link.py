@@ -14,7 +14,7 @@ import time
 import websockets
 
 from .canonical import encode
-from .executor import JobSpec, run_job, DockerUnavailable
+from .executor import JobSpec, run_job, DockerUnavailable, docker_capacity
 from .hardware import (
     detect_gpus, offerable_vram_mb, offerable_memory_mb, detect_cpu_cores,
     detect_ram_mb, NoGpu,
@@ -49,17 +49,20 @@ def _resource_limits(msg: dict) -> dict:
     ran at JobSpec's 2048MB/2.0-core defaults no matter what was advertised
     or paid for, which made those listing fields decorative.
 
-    Both are clamped to what this machine can actually deliver, and for two
-    different reasons:
+    Both are clamped to what this machine can actually deliver, against TWO
+    separate ceilings, because they fail in different ways:
 
-    - RAM, because the advertised figure is TOTAL physical memory: honouring
-      it literally would leave nothing for the provider's OS, the Docker
-      daemon, or this worker process.
-    - CPUs, because `docker run --cpus` above the host's core count is a
-      hard ERROR ("Range of CPUs is from 0.01 to N.00"), not a best-effort
-      request. Unclamped, a node advertising more cores than it has could
-      not run ANY job -- every container would fail to start. Caught by the
-      e2e suite, whose node claims 16 cores on a 4-core CI runner.
+    - The HOST's own RAM, because the advertised figure is total physical
+      memory: honouring it literally would leave nothing for the provider's
+      OS, the Docker daemon, or this worker process.
+    - What the DOCKER DAEMON offers, which is not the same number. On Docker
+      Desktop containers run inside a Linux VM with its own, usually
+      smaller, allocation, so an 8-core/8GB Mac can present a 4-core/2GB
+      daemon. `docker run --cpus` above the daemon's NCPU is a hard error
+      (exit 125), not a best-effort request, so a node clamped only against
+      its host specs cannot start ANY container. Both failures were caught
+      live: the CPU one by the e2e suite (a node claiming 16 cores on a
+      4-core runner), the Docker Desktop one on a provider's own machine.
 
     A clamp is logged rather than hidden -- it means this node advertises
     more than it can really deliver, which is the provider's listing to
@@ -69,16 +72,22 @@ def _resource_limits(msg: dict) -> dict:
     worker stays compatible with a backend that predates this field.
     """
     limits = {}
+    docker_cpus, docker_mem_mb = docker_capacity()
 
     requested_mb = msg.get("memory_mb")
     if requested_mb:
-        total_mb = detect_ram_mb()
-        safe_mb = offerable_memory_mb(total_mb) if total_mb else None
+        host_mb = detect_ram_mb()
+        # Whichever ceiling is lower actually binds; an unknown one is not a
+        # ceiling at all rather than a zero.
+        ceilings = [c for c in (offerable_memory_mb(host_mb) if host_mb else None,
+                                docker_mem_mb) if c]
+        safe_mb = min(ceilings) if ceilings else None
         if safe_mb and requested_mb > safe_mb:
             log.warning(
-                "job asked for %dMB but this machine can only spare %dMB of its "
-                "%dMB total -- capping. This node's advertised ram_mb is too high.",
-                requested_mb, safe_mb, total_mb)
+                "job asked for %dMB but only %dMB is actually available here "
+                "(host total %s, docker daemon %s) -- capping. This node's "
+                "advertised ram_mb is too high.",
+                requested_mb, safe_mb, host_mb, docker_mem_mb)
             requested_mb = safe_mb
         if requested_mb > 0:
             limits["memory_mb"] = requested_mb
@@ -86,13 +95,15 @@ def _resource_limits(msg: dict) -> dict:
     requested_cpus = msg.get("cpus")
     if requested_cpus:
         requested_cpus = float(requested_cpus)
-        actual_cores = detect_cpu_cores()
-        if actual_cores and requested_cpus > actual_cores:
+        ceilings = [c for c in (detect_cpu_cores(), docker_cpus) if c]
+        safe_cpus = min(ceilings) if ceilings else None
+        if safe_cpus and requested_cpus > safe_cpus:
             log.warning(
-                "job asked for %s CPUs but this machine has only %d -- capping. "
-                "This node's advertised cpu_cores is too high.",
-                requested_cpus, actual_cores)
-            requested_cpus = float(actual_cores)
+                "job asked for %s CPUs but only %d are actually available here "
+                "(host %s, docker daemon %s) -- capping. This node's advertised "
+                "cpu_cores is too high.",
+                requested_cpus, safe_cpus, detect_cpu_cores(), docker_cpus)
+            requested_cpus = float(safe_cpus)
         limits["cpus"] = requested_cpus
 
     return limits

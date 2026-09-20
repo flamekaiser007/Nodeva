@@ -74,12 +74,56 @@ def _require_docker():
         raise DockerUnavailable("docker CLI not found on PATH")
 
 
-def _truncate(data: bytes) -> str:
-    if len(data) <= MAX_CAPTURED_OUTPUT_BYTES:
-        return data.decode("utf-8", errors="replace")
-    head = data[:MAX_CAPTURED_OUTPUT_BYTES]
+def _truncate(data: bytes | str) -> str:
+    """Cap captured output, accepting either form subprocess produces.
+
+    Callers pass BOTH: `_start` runs docker with text=True, so a
+    CalledProcessError carries str, while `_logs` captures without it and
+    carries bytes. Assuming bytes made the str path raise
+    AttributeError('str' object has no attribute 'decode') -- inside the
+    handler for a failed `docker run`, so a container that could not start
+    crashed the worker's error reporting instead of reporting the reason,
+    hiding the actual docker message. Caught live on a provider's machine.
+    """
+    raw = data.encode("utf-8", errors="replace") if isinstance(data, str) else data
+    if len(raw) <= MAX_CAPTURED_OUTPUT_BYTES:
+        return raw.decode("utf-8", errors="replace")
+    head = raw[:MAX_CAPTURED_OUTPUT_BYTES]
     return head.decode("utf-8", errors="replace") + \
-        f"\n...[truncated, {len(data) - MAX_CAPTURED_OUTPUT_BYTES} more bytes]"
+        f"\n...[truncated, {len(raw) - MAX_CAPTURED_OUTPUT_BYTES} more bytes]"
+
+
+def docker_capacity(_runner=None) -> tuple[int | None, int | None]:
+    """What the Docker daemon can actually give a container: (cpus, mem_mb).
+
+    NOT the same as the host's own CPU/RAM, which is what hardware.py
+    reports. On Docker Desktop (macOS, Windows) containers run inside a
+    Linux VM with its own, usually smaller, allocation -- so a Mac with 8
+    cores and 8GB might offer a VM with 4 cores and 2GB. `docker run --cpus`
+    above the daemon's NCPU is a hard error (exit 125), which means a node
+    clamped only against its HOST specs cannot start any container at all.
+    Caught live on a provider's machine, where the real docker message was
+    itself hidden by the _truncate bug above.
+
+    Returns (None, None) when docker cannot be asked -- an honest unknown,
+    same posture as detect_ram_mb, so a caller falls back rather than
+    refusing to run.
+    """
+    runner = _runner or _run_docker_info
+    try:
+        ncpu_raw, mem_raw = runner().split()
+        ncpu, mem_bytes = int(ncpu_raw), int(mem_raw)
+    except (OSError, ValueError, subprocess.SubprocessError, DockerUnavailable):
+        return None, None
+    return (ncpu or None), (mem_bytes // (1024 * 1024) or None)
+
+
+def _run_docker_info() -> str:
+    _require_docker()
+    return subprocess.run(
+        ["docker", "info", "--format", "{{.NCPU}} {{.MemTotal}}"],
+        capture_output=True, text=True, timeout=DOCKER_CLI_TIMEOUT_S, check=True,
+    ).stdout
 
 
 def run_job(spec: JobSpec) -> JobResult:
