@@ -262,11 +262,11 @@ function NodeCard({ node, onRetired }) {
             same identity you enrolled with):
           </p>
           <PlatformSnippet isWindows={isWindows} setIsWindows={setIsWindows}
-            unix={`.venv/bin/python worker/run_worker.py \\
+            unix={`nodeva-worker \\
   --node-id ${node.node_id} \\
   --price-paise-hr ${node.price_paise_hr} \\
   --url ${workerWsUrl()}`}
-            windows={`.venv\\Scripts\\python worker\\run_worker.py --node-id ${node.node_id} --price-paise-hr ${node.price_paise_hr} --url ${workerWsUrl()}`}
+            windows={`nodeva-worker --node-id ${node.node_id} --price-paise-hr ${node.price_paise_hr} --url ${workerWsUrl()}`}
           />
         </div>
       )}
@@ -474,17 +474,18 @@ function EnrollNodeForm({ onEnrolled }) {
   return (
     <form onSubmit={submit} className="grid gap-3 rounded-lg border border-neutral-200 bg-white p-4">
       <p className="text-xs text-neutral-500">
-        On the machine you're sharing, set up the worker's environment ONCE.
-        Replace the path if you cloned <code>NODEVA</code> somewhere else --
-        every command below runs from inside that folder:
+        On the machine you're sharing, install the worker ONCE (needs Python
+        3.11+, and Docker to actually run jobs). No need to clone anything:
       </p>
+      {/* Installs straight from the repository rather than `pip install
+          nodeva-worker`, because that name is not on PyPI yet -- printing the
+          short form would fail for every provider, and worse, invites someone
+          else to register the name and serve them a different package. Switch
+          to the short form the day worker/ is published; nothing else about
+          these instructions changes. */}
       <PlatformSnippet isWindows={isWindows} setIsWindows={setIsWindows}
-        unix={`cd ~/NODEVA
-python3 -m venv .venv
-.venv/bin/pip install -r worker/requirements.txt`}
-        windows={`cd ~\\NODEVA
-python -m venv .venv
-.venv\\Scripts\\pip install -r worker\\requirements.txt`}
+        unix={`pip3 install "nodeva-worker @ git+https://github.com/flamekaiser007/Nodeva.git#subdirectory=worker"`}
+        windows={`pip install "nodeva-worker @ git+https://github.com/flamekaiser007/Nodeva.git#subdirectory=worker"`}
       />
       <p className="text-xs text-neutral-500">
         Then run this and paste its output below (the worker generates and
@@ -493,18 +494,8 @@ python -m venv .venv
         RAM, so you don't have to type them in by hand:
       </p>
       <PlatformSnippet isWindows={isWindows} setIsWindows={setIsWindows}
-        unix={`.venv/bin/python -c "
-import sys; sys.path.insert(0, 'worker')
-import json
-from pathlib import Path
-from nodeva_worker.identity import NodeIdentity
-from nodeva_worker.hardware import describe_this_machine
-ident = NodeIdentity.load_or_create(Path('~/.nodeva/node.pem'))
-print(json.dumps({'public_key_hex': ident.public_key_raw().hex(), **describe_this_machine()}))
-"`}
-        // One line on purpose: PowerShell's `>>` continuation mangles
-        // Python's indentation, so a pasted multi-line -c never runs.
-        windows={`.venv\\Scripts\\python -c "import sys; sys.path.insert(0, 'worker'); import json; from pathlib import Path; from nodeva_worker.identity import NodeIdentity; from nodeva_worker.hardware import describe_this_machine; ident = NodeIdentity.load_or_create(Path('~/.nodeva/node.pem')); print(json.dumps({'public_key_hex': ident.public_key_raw().hex(), **describe_this_machine()}))"`}
+        unix={`nodeva-identity`}
+        windows={`nodeva-identity`}
       />
       <input required placeholder="paste the command's output here" value={pubKey}
         onChange={(e) => handlePaste(e.target.value)}

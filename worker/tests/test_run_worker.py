@@ -5,12 +5,13 @@ main()'s own run_forever()/signal-handling loop is exercised live instead
 same way this CLI does now); it is not something a unit test meaningfully
 covers beyond what build_link already does.
 """
+import json
 import sys
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 import pytest
-from run_worker import parse_args, build_link
+from nodeva_worker.cli import parse_args, build_link
 from nodeva_worker.link import WorkerLink
 
 
@@ -94,3 +95,47 @@ def test_an_explicit_url_still_beats_the_environment(monkeypatch):
         "--url", "ws://localhost:3100/worker",
     ])
     assert args.url == "ws://localhost:3100/worker"
+
+
+# --- nodeva-identity ----------------------------------------------------
+# The console script that replaced the dashboard's multi-line `python -c`
+# snippet. That snippet needed a cloned repo, a hand-made venv, a sys.path
+# insert and the right working directory -- four ways to fail before a
+# provider ever reached the product, in a spelling that only worked on
+# macOS/Linux.
+
+def test_identity_prints_everything_the_enrollment_form_needs(tmp_path, capsys):
+    from nodeva_worker.cli import identity_main
+
+    assert identity_main(["--identity-path", str(tmp_path / "node.pem")]) == 0
+
+    printed = json.loads(capsys.readouterr().out)
+    assert len(printed["public_key_hex"]) == 64, "32 raw bytes, hex-encoded"
+    # The hardware fields the form fills in from this blob.
+    for field in ("gpu_model", "gpu_vram_gb", "cpu_cores", "ram_gb"):
+        assert field in printed
+
+
+def test_identity_is_stable_across_runs(tmp_path, capsys):
+    # A provider re-running this must not silently get a NEW identity -- the
+    # node they enrolled is keyed on the first one.
+    from nodeva_worker.cli import identity_main
+    path = str(tmp_path / "node.pem")
+
+    identity_main(["--identity-path", path])
+    first = json.loads(capsys.readouterr().out)["public_key_hex"]
+    identity_main(["--identity-path", path])
+    second = json.loads(capsys.readouterr().out)["public_key_hex"]
+
+    assert first == second
+
+
+def test_identity_creates_the_key_unreadable_by_other_users(tmp_path, capsys):
+    import stat as stat_mod
+    from nodeva_worker.cli import identity_main
+    key = tmp_path / "node.pem"
+
+    identity_main(["--identity-path", str(key)])
+    capsys.readouterr()
+
+    assert stat_mod.S_IMODE(key.stat().st_mode) & 0o077 == 0

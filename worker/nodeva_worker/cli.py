@@ -10,18 +10,19 @@ runs and leaves running -- this is that script. Enrolling a node (the
 hardware) never starts a live connection; nothing shows up in search and
 no booking can ever be accepted until THIS process is running.
 
-Usage (from the project root, after enrolling a node and noting its
-node_id from "My Machines"):
+Installed as two commands (see pyproject.toml), so a provider never needs
+this repository:
 
-    .venv/bin/python worker/run_worker.py \\
-        --node-id <the node_id shown on your dashboard> \\
-        --price-paise-hr <the price you enrolled it with>
+    pip install nodeva-worker
+    nodeva-identity                              # paste into the enroll form
+    nodeva-worker --node-id <id> --price-paise-hr <price>
 
 Stop it with Ctrl+C -- that's a clean shutdown (WorkerLink.stop()), not a
 crash; the platform sees a normal disconnect and marks the node offline.
 """
 import argparse
 import asyncio
+import json
 import logging
 import os
 import signal
@@ -30,11 +31,9 @@ from pathlib import Path
 
 import websockets
 
-sys.path.insert(0, str(Path(__file__).resolve().parent))
-
-from nodeva_worker.identity import NodeIdentity
-from nodeva_worker.reservations import ReservationStore
-from nodeva_worker.link import WorkerLink, NodeRejected
+from .identity import NodeIdentity
+from .reservations import ReservationStore
+from .link import WorkerLink, NodeRejected
 
 log = logging.getLogger("nodeva.worker.cli")
 
@@ -124,6 +123,34 @@ def main(argv=None):
         return 1
     finally:
         loop.close()
+    return 0
+
+
+def identity_main(argv=None):
+    """`nodeva-identity` -- print everything the enrollment form needs.
+
+    Replaces the multi-line `python -c "..."` snippet the dashboard used to
+    print, which needed a cloned repo, a manual venv, a sys.path insert and
+    a correct working directory, and whose Unix-only spelling silently
+    excluded Windows providers. Enrollment needs exactly two things from
+    this machine -- its public key and its detected hardware -- and neither
+    requires the provider to have the project's source at all.
+    """
+    parser = argparse.ArgumentParser(
+        prog="nodeva-identity",
+        description="Print this machine's node identity and detected hardware, "
+                    "as JSON, to paste into the enrollment form.")
+    parser.add_argument("--identity-path", default=str(Path.home() / ".nodeva" / "node.pem"),
+                         help="Where this node's private key lives (created on first run, "
+                              "and never leaves this machine).")
+    args = parser.parse_args(argv)
+
+    from .hardware import describe_this_machine
+    identity = NodeIdentity.load_or_create(Path(args.identity_path).expanduser())
+    print(json.dumps({
+        "public_key_hex": identity.public_key_raw().hex(),
+        **describe_this_machine(),
+    }))
     return 0
 
 

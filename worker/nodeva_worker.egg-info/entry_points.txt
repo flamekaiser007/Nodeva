@@ -1,0 +1,3 @@
+[console_scripts]
+nodeva-identity = nodeva_worker.cli:identity_main
+nodeva-worker = nodeva_worker.cli:main

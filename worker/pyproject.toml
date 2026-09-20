@@ -1,0 +1,41 @@
+# Packaging exists so a provider never has to clone this repository.
+# Enrolling and running a node needs two commands and no source checkout:
+#
+#     pip install nodeva-worker
+#     nodeva-identity          # paste the JSON into the enrollment form
+#     nodeva-worker --node-id <id> --price-paise-hr <price>
+#
+# The alternative -- "git clone, make a venv, cd to the right directory,
+# run a multi-line python -c" -- was four chances to get it wrong before a
+# provider ever reached the product, and its Unix-only spelling excluded
+# Windows entirely.
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "nodeva-worker"
+version = "0.1.0"
+description = "Run a NODEVA compute node: rent your idle GPU/CPU to the NODEVA marketplace."
+readme = "README.md"
+requires-python = ">=3.11"   # link.py uses asyncio.TaskGroup
+license = { text = "MIT" }
+dependencies = [
+    "cryptography>=42.0",
+    "websockets>=12.0",
+]
+classifiers = [
+    "Programming Language :: Python :: 3",
+    "Operating System :: OS Independent",
+]
+
+[project.urls]
+Homepage = "https://github.com/flamekaiser007/Nodeva"
+Source = "https://github.com/flamekaiser007/Nodeva"
+
+[project.scripts]
+nodeva-worker = "nodeva_worker.cli:main"
+nodeva-identity = "nodeva_worker.cli:identity_main"
+
+[tool.setuptools]
+packages = ["nodeva_worker"]

@@ -320,7 +320,7 @@ test('a bare hex paste (no JSON) does not show the no-GPU warning -- nothing was
 // --- surfacing node_id + the run command for an offline node -----------
 // Regression coverage for a real gap: node_id was used internally (React
 // key, the retire API call) but never shown anywhere, even though it's a
-// required argument to actually run the worker (worker/run_worker.py). A
+// required argument to actually run the worker (`nodeva-worker`). A
 // provider who enrolled a node had no way to discover the one thing they
 // needed to bring it online.
 
@@ -330,7 +330,7 @@ test('an offline node shows its node_id and the exact run command', async () => 
 
   expect(await screen.findByText('RTX 4090')).toBeInTheDocument()
   expect(screen.getByText(/node-1/)).toBeInTheDocument()
-  expect(screen.getByText(/run_worker\.py/)).toBeInTheDocument()
+  expect(screen.getByText(/nodeva-worker/)).toBeInTheDocument()
   expect(screen.getByText(/--price-paise-hr 4300/)).toBeInTheDocument()
 })
 
@@ -341,7 +341,7 @@ test('an online node does not show the offline run-command hint', async () => {
   render(<ProviderDashboard />)
 
   expect(await screen.findByText('RTX 4090')).toBeInTheDocument()
-  expect(screen.queryByText(/run_worker\.py/)).not.toBeInTheDocument()
+  expect(screen.queryByText(/--price-paise-hr/)).not.toBeInTheDocument()
 })
 
 test('an offline node with a STALE heartbeat from before it disconnected still shows the run command, not the CPU-only text', async () => {
@@ -358,7 +358,7 @@ test('an offline node with a STALE heartbeat from before it disconnected still s
   render(<ProviderDashboard />)
 
   expect(await screen.findByText('RTX 4090')).toBeInTheDocument()
-  expect(screen.getByText(/run_worker\.py/)).toBeInTheDocument()
+  expect(screen.getByText(/nodeva-worker/)).toBeInTheDocument()
   expect(screen.queryByText(/CPU-only node/)).not.toBeInTheDocument()
 })
 
@@ -401,41 +401,52 @@ test('a failed addAvailability call shows the real error, not a silent failure',
   expect(await screen.findByText(/window_end must be after window_start/i)).toBeInTheDocument()
 })
 
-// --- platform-correct setup instructions --------------------------------
-// The printed commands were macOS/Linux only, which silently excluded every
-// Windows provider: `python3` does not exist there and virtualenvs live in
-// .venv\Scripts, so following them verbatim produced "Python was not found"
-// and "not recognized as the name of a cmdlet" -- errors naming none of the
-// actual cause. The worker itself runs fine on Windows.
+// --- setup instructions a provider can actually follow -----------------
+// These printed commands used to require cloning the repo, making a venv,
+// cd-ing to the right directory and running a multi-line `python -c` --
+// four chances to get it wrong before reaching the product, in a spelling
+// that only worked on macOS/Linux. A real Windows machine hit exactly that.
+// The worker is a pip package now, so enrolling needs no source checkout.
 
-test('the enrollment setup snippet offers Windows commands, not just Unix ones', async () => {
+test('setup is a pip install, not a repo clone', async () => {
   api.providerDashboard.mockResolvedValue(dashboardWithNoNodes())
   render(<ProviderDashboard />)
   fireEvent.click(await screen.findByRole('button', { name: /enroll a node/i }))
 
-  // Unix by default in jsdom (navigator.platform is not Windows).
-  expect(screen.getByText(/python3 -m venv/)).toBeInTheDocument()
-
-  fireEvent.click(screen.getAllByRole('button', { name: /^Windows$/ })[0])
-
-  expect(screen.getByText(/\.venv\\Scripts\\pip/)).toBeInTheDocument()
-  expect(screen.queryByText(/python3 -m venv/)).not.toBeInTheDocument()
+  expect(screen.getByText(/pip3? install .*nodeva-worker/)).toBeInTheDocument()
+  // The things a provider should never have to do to list a machine.
+  expect(screen.queryByText(/git clone/)).not.toBeInTheDocument()
+  expect(screen.queryByText(/venv/)).not.toBeInTheDocument()
+  expect(screen.queryByText(/sys\.path/)).not.toBeInTheDocument()
 })
 
-test('the setup snippet cds into the project, since nothing else works from $HOME', async () => {
-  // Both commands are relative to the repo. Run from the home directory --
-  // where a terminal opens -- pip reports "Could not open requirements
-  // file", which says nothing about the working directory being wrong.
+test('the identity step is one command, on every platform', async () => {
   api.providerDashboard.mockResolvedValue(dashboardWithNoNodes())
   render(<ProviderDashboard />)
   fireEvent.click(await screen.findByRole('button', { name: /enroll a node/i }))
 
-  expect(screen.getByText(/cd ~\/NODEVA/)).toBeInTheDocument()
+  expect(screen.getByText('nodeva-identity')).toBeInTheDocument()
+
+  fireEvent.click(screen.getAllByRole('button', { name: /^Windows$/ })[0])
+  expect(screen.getByText('nodeva-identity')).toBeInTheDocument()
+})
+
+test('the install command is spelled for the chosen platform', async () => {
+  // pip3 on macOS/Linux, where `pip` often is not on PATH at all; plain pip
+  // on Windows, where `pip3` is the one that may be missing.
+  api.providerDashboard.mockResolvedValue(dashboardWithNoNodes())
+  render(<ProviderDashboard />)
+  fireEvent.click(await screen.findByRole('button', { name: /enroll a node/i }))
+
+  expect(screen.getByText(/^pip3 install /)).toBeInTheDocument()
+
+  fireEvent.click(screen.getAllByRole('button', { name: /^Windows$/ })[0])
+  expect(screen.getByText(/^pip install /)).toBeInTheDocument()
 })
 
 test('the offline run command includes --url, pointing at THIS deployment', async () => {
-  // Omitting it silently falls back to run_worker.py's local-dev default, so
-  // a provider on a deployed site connects to their own localhost, whose
+  // Omitting it silently falls back to the worker's local-dev default, so a
+  // provider on a deployed site connects to their own localhost, whose
   // database has never heard of the node, and the handshake is refused.
   api.providerDashboard.mockResolvedValue(dashboardWithOneNode({ online: false, status: 'enrolling' }))
   render(<ProviderDashboard />)
@@ -443,27 +454,25 @@ test('the offline run command includes --url, pointing at THIS deployment', asyn
   expect(await screen.findByText(/--url wss:\/\/backend\.example\.com\/worker/)).toBeInTheDocument()
 })
 
-test('the offline run command is available for Windows too', async () => {
+test('the offline run command is the installed command, not a path into a checkout', async () => {
   api.providerDashboard.mockResolvedValue(dashboardWithOneNode({ online: false, status: 'enrolling' }))
   render(<ProviderDashboard />)
-  await screen.findByText(/run_worker\.py/)
 
-  fireEvent.click(screen.getAllByRole('button', { name: /^Windows$/ })[0])
-
-  expect(screen.getByText(/\.venv\\Scripts\\python worker\\run_worker\.py/)).toBeInTheDocument()
+  expect(await screen.findByText(/nodeva-worker/)).toBeInTheDocument()
+  expect(screen.queryByText(/run_worker\.py/)).not.toBeInTheDocument()
+  expect(screen.queryByText(/\.venv/)).not.toBeInTheDocument()
 })
 
 test('one platform choice applies to every snippet in the enroll form', async () => {
   // Independently-toggled blocks would let a provider switch step 1 to
-  // Windows, follow it, then hit a Unix command in step 2 -- the exact
-  // stumble this is meant to remove.
+  // Windows, follow it, then hit a macOS command in step 2.
   api.providerDashboard.mockResolvedValue(dashboardWithNoNodes())
   render(<ProviderDashboard />)
   fireEvent.click(await screen.findByRole('button', { name: /enroll a node/i }))
 
+  expect(screen.getByText(/^pip3 install /)).toBeInTheDocument()
   fireEvent.click(screen.getAllByRole('button', { name: /^Windows$/ })[0])
 
-  expect(screen.getByText(/\.venv\\Scripts\\pip/)).toBeInTheDocument()
-  expect(screen.getByText(/\.venv\\Scripts\\python -c/)).toBeInTheDocument()
-  expect(screen.queryByText(/\.venv\/bin\//)).not.toBeInTheDocument()
+  expect(screen.getByText(/^pip install /)).toBeInTheDocument()
+  expect(screen.queryByText(/^pip3 install /)).not.toBeInTheDocument()
 })

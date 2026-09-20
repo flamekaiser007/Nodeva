@@ -1,0 +1,13 @@
+Metadata-Version: 2.4
+Name: nodeva-worker
+Version: 0.1.0
+Summary: Run a NODEVA compute node: rent your idle GPU/CPU to the NODEVA marketplace.
+License: MIT
+Project-URL: Homepage, https://github.com/flamekaiser007/Nodeva
+Project-URL: Source, https://github.com/flamekaiser007/Nodeva
+Classifier: Programming Language :: Python :: 3
+Classifier: Operating System :: OS Independent
+Requires-Python: >=3.11
+Description-Content-Type: text/markdown
+Requires-Dist: cryptography>=42.0
+Requires-Dist: websockets>=12.0

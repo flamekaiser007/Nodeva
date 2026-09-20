@@ -14,7 +14,7 @@ centralized, compute is not** -- exactly two things need real hosting:
 3. **The frontend** -- a static build (Vite/React). Can go anywhere that
    serves static files.
 
-**What does NOT get centrally deployed: `worker/run_worker.py`.** That
+**What does NOT get centrally deployed: the worker.** That
 process runs on each provider's own machine, wherever their GPU physically
 lives -- deploying it centrally would defeat the entire point of a
 distributed-compute marketplace. See `docs/architecture.md`'s component
@@ -77,16 +77,24 @@ managed host's certificate -- the same pragmatic tradeoff most
 
 ## For providers: running a worker against the deployed backend
 
-Nothing about `worker/run_worker.py` changes -- a provider just points
-`--url` at the real deployed backend's WebSocket endpoint instead of the
-local dev default:
+The worker is a pip package, so a provider needs neither this repository
+nor a checkout of it:
 
 ```bash
-.venv/bin/python worker/run_worker.py \
+pip install "nodeva-worker @ git+https://github.com/flamekaiser007/Nodeva.git#subdirectory=worker"
+
+nodeva-identity          # prints the JSON to paste into the enrollment form
+nodeva-worker \
   --node-id <the node_id from your dashboard> \
   --price-paise-hr <your price> \
   --url wss://nodeva-backend-xxxx.onrender.com/worker
 ```
+
+Publishing `worker/` to PyPI shortens the first line to `pip install
+nodeva-worker` and changes nothing else. Until then the git URL is the
+honest form: printing the short one would fail for every provider, and
+would invite someone else to register the unclaimed name and serve them a
+different package entirely.
 
 `--url` defaults to a LOCAL dev backend, which is the single easiest thing
 to get wrong here: omit it against a deployed platform and the worker
