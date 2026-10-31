@@ -702,6 +702,15 @@ export function createApp(pool, { paymentGateway, emailSender } = {}) {
     const { node_id, starts_at, ends_at } = req.body;
     const user_id = req.userId;
     try {
+      // Slot timestamps are epoch milliseconds throughout the signed worker
+      // protocol. Reject malformed, non-future, and empty windows before they
+      // reach SQLite (where mixed string/number timestamps are unsafe).
+      const now = Date.now();
+      if (!Number.isSafeInteger(starts_at) || !Number.isSafeInteger(ends_at) ||
+          starts_at < now || ends_at <= starts_at) {
+        return res.status(400).json({ error: 'invalid_reservation_window' });
+      }
+
       // Opportunistic reconciliation before touching the exclusion
       // constraint: a hold the node already gave up on (its TTL elapsed)
       // but that the platform never got around to expiring would otherwise
@@ -713,8 +722,18 @@ export function createApp(pool, { paymentGateway, emailSender } = {}) {
       await expireStaleHolds(pool, { nodeId: node_id });
 
       const nodeRow = await pool.query(
-        'SELECT price_paise_hr FROM compute_nodes WHERE node_id = $1', [node_id]);
+        `SELECT n.price_paise_hr,
+                EXISTS (
+                  SELECT 1 FROM node_availability a
+                   WHERE a.node_id = n.node_id
+                     AND a.window_start <= $2 AND a.window_end >= $3
+                ) AS window_available
+           FROM compute_nodes n WHERE n.node_id = $1`,
+        [node_id, new Date(starts_at), new Date(ends_at)]);
       if (!nodeRow.rows[0]) return res.status(404).json({ error: 'unknown node' });
+      if (!nodeRow.rows[0].window_available) {
+        return res.status(409).json({ error: 'window_not_available' });
+      }
       const pricePaiseHr = nodeRow.rows[0].price_paise_hr;
       const quotedPaise = quote(pricePaiseHr, new Date(starts_at), new Date(ends_at));
 
@@ -1052,6 +1071,15 @@ export function createApp(pool, { paymentGateway, emailSender } = {}) {
         return res.status(409).json({ error: `reservation is ${resv.status}, not confirmed` });
       }
 
+      const slotBounds = await pool.query(
+        'SELECT lower(slot) AS starts_at, upper(slot) AS ends_at FROM reservations WHERE reservation_id = $1',
+        [resv.reservation_id]);
+      const slotStart = slotBounds.rows[0].starts_at.getTime();
+      const slotEnd = slotBounds.rows[0].ends_at.getTime();
+      const now = Date.now();
+      if (now < slotStart) return res.status(409).json({ error: 'reservation_not_started' });
+      if (now >= slotEnd) return res.status(409).json({ error: 'reservation_window_ended' });
+
       const { image, command, env, gpu, verify_against_reservation_id } = req.body;
 
       // docs/security-model.md's Direction 1 supply-chain gap: `docker run`
@@ -1081,6 +1109,18 @@ export function createApp(pool, { paymentGateway, emailSender } = {}) {
           // Comparing a node against itself proves nothing -- a single
           // compromised or buggy node would agree with its own lie every time.
           return res.status(400).json({ error: 'verification requires two different nodes' });
+        }
+        const siblingBounds = await pool.query(
+          'SELECT lower(slot) AS starts_at, upper(slot) AS ends_at FROM reservations WHERE reservation_id = $1',
+          [sibling.reservation_id]);
+        const siblingStart = siblingBounds.rows[0].starts_at.getTime();
+        const siblingEnd = siblingBounds.rows[0].ends_at.getTime();
+        const siblingNow = Date.now();
+        if (siblingNow < siblingStart) {
+          return res.status(409).json({ error: 'verification_reservation_not_started' });
+        }
+        if (siblingNow >= siblingEnd) {
+          return res.status(409).json({ error: 'verification_reservation_window_ended' });
         }
         const siblingJobRows = await pool.query(
           'SELECT 1 FROM jobs WHERE reservation_id = $1', [verify_against_reservation_id]);
@@ -1617,6 +1657,13 @@ async function resolveDisputeTiebreaker(pool, paymentGateway, groupId) {
 // way regardless of which path got you there" is true by construction
 // rather than something three copies could quietly drift apart on.
 async function commitNodeAndCapture(client, hub, resv) {
+  const bounds = await client.query(
+    'SELECT upper(slot) AS slot_ends_at FROM reservations WHERE reservation_id = $1',
+    [resv.reservation_id]);
+  if (bounds.rows[0].slot_ends_at.getTime() <= Date.now()) {
+    return { error: 'reservation_window_ended', status: 409 };
+  }
+
   try {
     await hub.commitReservation(resv.node_id, resv.reservation_id);
   } catch (e) {

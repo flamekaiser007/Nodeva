@@ -51,6 +51,9 @@ class JobSpec:
     # is implemented but unverified on hardware without an NVIDIA GPU.
     gpu_device_ids: list[str] = dataclasses.field(default_factory=list)
     network: bool = False  # deliberately hard to turn on; see security-model.md
+    # Absolute end of the booked slot (epoch ms). Rechecked after Docker has
+    # started the container so setup time cannot extend execution past the slot.
+    deadline_epoch_ms: int | None = None
 
     def __post_init__(self):
         if self.timeout_seconds <= 0 or self.timeout_seconds > MAX_TIMEOUT_S:
@@ -157,7 +160,15 @@ def run_job(spec: JobSpec) -> JobResult:
     started = time.monotonic()
     try:
         container_id = _start(spec, workspace)
-        exit_code, hit_timeout = _wait(container_id, spec.timeout_seconds)
+        timeout_s = float(spec.timeout_seconds)
+        if spec.deadline_epoch_ms is not None:
+            timeout_s = min(timeout_s, (spec.deadline_epoch_ms - time.time() * 1000) / 1000)
+        if timeout_s <= 0:
+            subprocess.run(["docker", "kill", container_id],
+                           capture_output=True, timeout=DOCKER_CLI_TIMEOUT_S)
+            exit_code, hit_timeout = None, True
+        else:
+            exit_code, hit_timeout = _wait(container_id, timeout_s)
         stdout, stderr = _read_logs(container_id)
         oom = False if hit_timeout else _was_oom_killed(container_id)
 
@@ -219,7 +230,7 @@ def _start(spec: JobSpec, workspace: Path) -> str:
     return proc.stdout.strip()
 
 
-def _wait(container_id: str, timeout_s: int) -> tuple[int | None, bool]:
+def _wait(container_id: str, timeout_s: float) -> tuple[int | None, bool]:
     """Returns (exit_code, hit_timeout). exit_code is None if timed out."""
     try:
         proc = subprocess.run(

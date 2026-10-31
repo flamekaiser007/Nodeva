@@ -50,6 +50,23 @@ TTL has elapsed.** If we are late, the booking expires and the user is not
 charged. This is why `expired → confirmed` is an illegal transition in
 `machine.js` — it is the edge that would produce "charged but not reserved".
 
+## Enforcing the booked time window
+
+The buyer's requested interval must be a future epoch-millisecond window fully
+contained in one provider-advertised availability window. Search is only a
+catalogue hint; `POST /reservations` repeats this check before asking the node
+to lock the slot, so callers cannot book outside the provider's offer by
+calling the API directly. The node's overlap lock and Postgres exclusion
+constraint remain the concurrency safeguards.
+
+A confirmed reservation can accept a job only while `starts_at <= now < ends_at`.
+The worker checks its own local slot bounds as well as the backend check, then
+uses the slot end as an absolute execution deadline. Docker startup time counts
+toward the slot; if startup finishes after the deadline, the container is
+killed immediately. Confirmation is also rejected once the booked window has
+ended, including the live-gateway capture path, which triggers the existing
+compensating refund.
+
 ## Failure matrix
 
 | What broke | Node state | Platform state | User outcome |

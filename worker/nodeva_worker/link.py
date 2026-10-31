@@ -346,6 +346,16 @@ class WorkerLink:
             log.warning("rejected job %s: reservation %s status=%s", job_id, rid, status)
             return
 
+        window = self.store.window_of(rid)
+        now_ms = int(time.time() * 1000)
+        if window is None or now_ms < window[0] or now_ms >= window[1]:
+            await ws.send(json.dumps({
+                "type": "JOB_REJECTED", "job_id": job_id,
+                "reason": "outside_reserved_time_window",
+            }))
+            log.warning("rejected job %s: outside reservation %s time window", job_id, rid)
+            return
+
         await ws.send(json.dumps({"type": "JOB_ACCEPTED", "job_id": job_id}))
         log.info("accepted job %s for reservation %s", job_id, rid)
 
@@ -355,10 +365,21 @@ class WorkerLink:
         asyncio.create_task(self._run_and_report(ws, job_id, msg))
 
     async def _run_and_report(self, ws, job_id, msg):
+        window = self.store.window_of(msg["reservation_id"])
+        if window is None:
+            payload = {
+                "type": "JOB_RESULT", "job_id": job_id,
+                "status": "error", "exit_code": None,
+                "stdout": "", "stderr": "reservation slot no longer exists",
+                "duration_seconds": 0,
+            }
+            await ws.send(json.dumps(payload))
+            return
         spec = JobSpec(
             image=msg["image"],
             command=msg["command"],
             timeout_seconds=msg.get("timeout_seconds", 3600),
+            deadline_epoch_ms=window[1],
             env=msg.get("env") or {},
             gpu_device_ids=msg.get("gpu") or [],
             **_resource_limits(msg),

@@ -90,6 +90,29 @@ export default function ActiveReservation({ reservation, onSettled }) {
         <dt>Quoted price</dt><dd>₹{(reservation.quoted_paise / 100).toFixed(2)}</dd>
       </dl>
 
+      <div className="mb-4 rounded border border-sky-200 bg-sky-50 p-3 text-sm text-sky-950">
+        <div className="flex items-center justify-between gap-2">
+          <strong>Remote provider machine</strong>
+          {status === 'running' && (
+            <span className="rounded-full bg-emerald-100 px-2 py-0.5 text-xs font-semibold text-emerald-800">
+              RUNNING REMOTELY
+            </span>
+          )}
+        </div>
+        <div className="mt-1">GPU: {reservation.node_model ?? 'Provider GPU node'}</div>
+        {reservation.node_id && (
+          <div className="text-xs text-sky-800">Node {reservation.node_id}</div>
+        )}
+        {reservation.starts_at && reservation.ends_at && (
+          <div className="mt-1 text-xs text-sky-800">
+            Slot: {new Date(reservation.starts_at).toLocaleString()} – {new Date(reservation.ends_at).toLocaleString()}
+          </div>
+        )}
+        <div className="mt-2 border-t border-sky-200 pt-2 text-xs">
+          GPU access for this job: <strong>not enabled</strong>. The current job form runs the command on the provider's machine using CPU only.
+        </div>
+      </div>
+
       {error && <div className="mb-3 rounded bg-red-50 px-3 py-2 text-sm text-red-700">{error}</div>}
 
       {status === 'held' && (

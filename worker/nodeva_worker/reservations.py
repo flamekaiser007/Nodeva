@@ -186,6 +186,13 @@ class ReservationStore:
             (reservation_id,)).fetchone()
         return row[0] if row else None
 
+    def window_of(self, reservation_id: str):
+        """Return the authoritative slot bounds in epoch ms, or None."""
+        row = self._db.execute(
+            "SELECT starts_at,ends_at FROM local_reservations WHERE reservation_id=?",
+            (reservation_id,)).fetchone()
+        return (row[0], row[1]) if row else None
+
     def live_count(self) -> int:
         now = self._now_ms()
         cur = self._db.cursor()

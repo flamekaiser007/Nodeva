@@ -87,19 +87,22 @@ export default function App() {
   }
 
   async function handleReserve(candidate) {
-    return reserveWindow(candidate.node.id, lastQuery.starts_at, lastQuery.ends_at)
+    return reserveWindow(candidate.node.id, lastQuery.starts_at, lastQuery.ends_at, candidate.node)
   }
 
   // Shared by the search results (which book the window the user searched
   // for) and the browse catalogue (which books one of the node's own
   // advertised availability windows) -- the session/401/409 handling below
   // is identical for both and worth having in exactly one place.
-  async function reserveWindow(nodeId, startsAt, endsAt) {
+  async function reserveWindow(nodeId, startsAt, endsAt, node = {}) {
     if (!session) { setError('sign in first'); return }
     setReservingId(nodeId); setError(null)
     try {
       const r = await api.reserve(nodeId, startsAt, endsAt)
-      setReservation(r)
+      setReservation({
+        ...r, node_id: nodeId, node_model: node.gpu_model ?? 'Provider GPU node',
+        starts_at: startsAt, ends_at: endsAt,
+      })
     } catch (e) {
       if (e instanceof ApiError && e.status === 401) {
         // The token expired or was never valid for this request -- send the
@@ -211,7 +214,7 @@ export default function App() {
           />
         ) : mode === 'browse' ? (
           <BrowseNodes
-            onReserve={(node, window) => reserveWindow(node.id, window.start, window.end)}
+            onReserve={(node, window) => reserveWindow(node.id, window.start, window.end, node)}
             reservingId={reservingId}
           />
         ) : (
