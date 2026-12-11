@@ -972,3 +972,11 @@ flows, `CONTRIBUTING.md` for dev setup and what this project expects
 of a change, and `docs/deployment.md` for actually putting this somewhere
 real (a `render.yaml` Blueprint is included) -- including what does and
 does not get centrally deployed (the worker deliberately doesn't).
+
+### FAQ question delivery
+
+Set `SUPPORT_EMAIL` to the inbox that should receive FAQ questions. Configure
+`SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, and `SMTP_PASS` on the backend, plus
+`SMTP_FROM` if your provider requires a verified sender address. Restart the
+backend after updating its environment. Replies go to the email supplied on
+the form. Without SMTP and a recipient, the form reports that delivery is unavailable.

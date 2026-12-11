@@ -11,7 +11,7 @@ scripts/e2e_demo.sh.
 """
 import asyncio
 import json
-import logging
+import time
 import sys
 from pathlib import Path
 
@@ -19,7 +19,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 import pytest
 import websockets
-from nodeva_worker.link import WorkerLink, _resource_limits, NodeRejected
+from nodeva_worker.link import WorkerLink, NodeRejected
 from nodeva_worker.executor import JobResult
 from nodeva_worker.reservations import ReservationStore, HELD, CONFIRMED, RELEASED
 
@@ -145,7 +145,8 @@ def test_heartbeat_reports_real_cpu_and_ram_alongside_gpu_and_liveness(link, mon
     monkeypatch.setattr(link_module, "detect_ram_mb", lambda: 32768)
     monkeypatch.setattr(link_module, "detect_gpus", lambda: (_ for _ in ()).throw(link_module.NoGpu("no gpu")))
 
-    msg = link._build_heartbeat()
+    msg = link._build_heartbeat((8, 3916))
+    assert msg["job_capacity"] == {"cpu_cores": 8, "ram_mb": 3916}
     assert msg["type"] == "HEARTBEAT"
     assert msg["cpu_cores"] == 16
     assert msg["ram_mb"] == 32768
@@ -265,125 +266,46 @@ def test_heartbeat_loop_sends_normally_until_the_connection_closes(link, monkeyp
 # JobSpec's 2048MB/2.0-core defaults -- regardless of the ram_mb/cpu_cores
 # the provider advertised, /search filtered on, and the buyer paid for.
 
-def test_the_reserved_specs_are_what_the_container_actually_gets(monkeypatch):
-    # A node genuinely big enough to honour what it advertised.
-    import nodeva_worker.link as link_module
-    monkeypatch.setattr(link_module, "detect_ram_mb", lambda: 65536)
-    monkeypatch.setattr(link_module, "detect_cpu_cores", lambda: 32)
+@pytest.mark.parametrize("daemon,requested,expected", [
+    ((8, 8192), {"memory_mb": 7168, "cpus": 8}, (7168, 8)),
+    ((4, 3916), {"memory_mb": 3500, "cpus": 2}, (3500, 2)),
+    ((1, 1536), {}, (1536, 1)),
+    ((8, 8192), {"memory_mb": 8192}, "worker_capacity_changed"),
+    ((4, 3916), {"cpus": 8}, "worker_capacity_changed"),
+    ((None, None), {}, "docker_unavailable_on_worker"),
+])
+def test_capacity_checked_before_acceptance(link, monkeypatch, daemon, requested, expected):
+    import nodeva_worker.link as module
+    monkeypatch.setattr(module, "docker_capacity", lambda: daemon)
+    monkeypatch.setattr(module, "detect_ram_mb", lambda: 8192)
+    monkeypatch.setattr(module, "detect_cpu_cores", lambda: 8)
+    captured = []
 
-    limits = _resource_limits({"memory_mb": 32768, "cpus": 16})
-    assert limits == {"memory_mb": 32768, "cpus": 16.0}
+    def execute(spec, on_start, cancel):
+        captured.append((spec.memory_mb, spec.cpus))
+        return JobResult(status="succeeded", exit_code=0, stdout="", stderr="", duration_seconds=1)
 
-
-def test_more_cpus_than_the_machine_has_is_capped(monkeypatch, caplog):
-    # NOT a cosmetic cap: `docker run --cpus` above the host's core count is
-    # a hard error, so leaving this unclamped means the node can run no jobs
-    # at all. The e2e suite's node claims 16 cores on a 4-core CI runner.
-    import nodeva_worker.link as link_module
-    monkeypatch.setattr(link_module, "detect_cpu_cores", lambda: 4)
-
-    with caplog.at_level(logging.WARNING):
-        limits = _resource_limits({"cpus": 16})
-
-    assert limits["cpus"] == 4.0
-    assert "advertised cpu_cores is too high" in caplog.text
-
-
-def test_cpus_within_the_machine_s_core_count_are_left_alone(monkeypatch):
-    import nodeva_worker.link as link_module
-    monkeypatch.setattr(link_module, "detect_cpu_cores", lambda: 16)
-    assert _resource_limits({"cpus": 8})["cpus"] == 8.0
-
-
-def test_an_undetectable_core_count_does_not_block_the_job(monkeypatch):
-    # os.cpu_count() can genuinely return None -- honour the request rather
-    # than refusing to run, same posture as the RAM path.
-    import nodeva_worker.link as link_module
-    monkeypatch.setattr(link_module, "detect_cpu_cores", lambda: None)
-    assert _resource_limits({"cpus": 8})["cpus"] == 8.0
-
-
-def test_a_platform_that_sends_no_limits_falls_back_to_jobspec_defaults():
-    # Backwards compatibility: a worker must stay usable against a backend
-    # deployed before this field existed. Returning {} (rather than an
-    # explicit None) is what lets JobSpec's own defaults apply.
-    assert _resource_limits({"image": "alpine:3.20"}) == {}
-
-
-def test_a_request_larger_than_the_machine_can_spare_is_capped(monkeypatch, caplog):
-    # The advertised figure is TOTAL physical RAM, so honouring it literally
-    # would leave nothing for the provider's OS, Docker, or this worker.
-    import nodeva_worker.link as link_module
-    monkeypatch.setattr(link_module, "detect_ram_mb", lambda: 8192)
-
-    with caplog.at_level(logging.WARNING):
-        limits = _resource_limits({"memory_mb": 8192})
-
-    assert limits["memory_mb"] == 7168, "8192 total minus 1024 headroom"
-    # Capping silently would hide a node advertising more than it can
-    # deliver -- the provider's own listing to correct.
-    assert "advertised ram_mb is too high" in caplog.text
-
-
-def test_a_request_within_the_machine_s_capacity_is_left_alone(monkeypatch):
-    import nodeva_worker.link as link_module
-    monkeypatch.setattr(link_module, "detect_ram_mb", lambda: 32768)
-    assert _resource_limits({"memory_mb": 4096})["memory_mb"] == 4096
-
-
-def test_an_undetectable_machine_total_does_not_block_the_job(monkeypatch):
-    # detect_ram_mb() honestly returns None on a platform it can't measure
-    # (Windows has no sysconf -- see hardware.py). That must not silently
-    # zero out the limit and make every job unrunnable.
-    import nodeva_worker.link as link_module
-    monkeypatch.setattr(link_module, "detect_ram_mb", lambda: None)
-    assert _resource_limits({"memory_mb": 4096})["memory_mb"] == 4096
-
-
-def test_the_limits_actually_reach_the_container_spec(link, monkeypatch):
-    # The wiring test, not the logic test: _resource_limits() can be
-    # perfectly correct and still never be PASSED to JobSpec, which is
-    # exactly the bug this whole change fixes. Captures the real JobSpec
-    # _run_and_report builds and hands to run_job.
-    import nodeva_worker.link as link_module
-    monkeypatch.setattr(link_module, "detect_ram_mb", lambda: 65536)
-    monkeypatch.setattr(link_module, "detect_cpu_cores", lambda: 32)
-
-    captured = {}
-
-    def fake_run_job(spec):
-        captured["spec"] = spec
-        return JobResult(status="succeeded", exit_code=0, stdout="", stderr="",
-                         duration_seconds=1)
-
-    monkeypatch.setattr(link_module, "run_job", fake_run_job)
-
+    monkeypatch.setattr(module, "run_job", execute)
+    now = int(time.time() * 1000)
+    link.store.try_lock("r1", now - 100, now + HOUR, 4300)
+    link.store.commit("r1")
     ws = FakeWs()
-    run(link._run_and_report(ws, "job-1", {
-        "image": "alpine:3.20", "command": ["true"],
-        "memory_mb": 32768, "cpus": 16,
-    }))
 
-    assert captured["spec"].memory_mb == 32768
-    assert captured["spec"].cpus == 16.0
+    async def submit():
+        await link._on_job_submit(ws, {"reservation_id": "r1", "job_id": "j1",
+                                       "image": "alpine", "command": ["true"], **requested})
+        pending = asyncio.all_tasks() - {asyncio.current_task()}
+        if pending:
+            await asyncio.gather(*pending)
 
-
-def test_a_job_with_no_limits_still_reaches_the_container_at_jobspec_defaults(link, monkeypatch):
-    import nodeva_worker.link as link_module
-    captured = {}
-
-    def fake_run_job(spec):
-        captured["spec"] = spec
-        return JobResult(status="succeeded", exit_code=0, stdout="", stderr="",
-                         duration_seconds=1)
-
-    monkeypatch.setattr(link_module, "run_job", fake_run_job)
-
-    ws = FakeWs()
-    run(link._run_and_report(ws, "job-1", {"image": "alpine:3.20", "command": ["true"]}))
-
-    assert captured["spec"].memory_mb == 2048
-    assert captured["spec"].cpus == 2.0
+    run(submit())
+    if isinstance(expected, str):
+        assert ws.sent == [{"type": "JOB_REJECTED", "job_id": "j1", "reason": expected}]
+        assert not captured
+    else:
+        assert ws.sent[0]["type"] == "JOB_ACCEPTED"
+        assert ws.last()["status"] == "succeeded"
+        assert captured == [expected]
 
 
 # --- handshake rejection ------------------------------------------------
@@ -426,48 +348,53 @@ def test_a_rejection_without_a_reason_still_produces_a_usable_message(link):
         run(link._authenticate(NoReasonWs()))
 
 
-def test_the_docker_daemons_smaller_limits_win_over_the_hosts(monkeypatch, caplog):
-    # The live failure: an 8-core/8GB Mac whose Docker Desktop VM offers
-    # less. Clamping only against the host produced `--cpus 8.0`, which the
-    # daemon rejects outright (exit 125), so the node could not start ANY
-    # container -- while its logs claimed the cap had been handled.
+def test_unsent_cancelled_result_is_reported_on_a_new_connection(link):
+    class DisconnectedWs:
+        async def send(self, raw):
+            raise websockets.ConnectionClosed(None, None)
+
+    async def report():
+        result = {"type": "JOB_RESULT", "job_id": "cancelled-job", "status": "cancelled"}
+        link._unsent_results["cancelled-job"] = result
+        with pytest.raises(websockets.ConnectionClosed):
+            await link._send_job_result(DisconnectedWs(), "cancelled-job")
+        connected = FakeWs()
+        await link._send_job_result(connected, "cancelled-job")
+        assert connected.sent == [result]
+        assert not link._unsent_results
+
+    run(report())
+
+
+def test_readiness_test_uses_a_small_fixed_container_and_reports_result(link, monkeypatch):
     import nodeva_worker.link as link_module
-    monkeypatch.setattr(link_module, "detect_ram_mb", lambda: 8192)
-    monkeypatch.setattr(link_module, "detect_cpu_cores", lambda: 8)
-    monkeypatch.setattr(link_module, "docker_capacity", lambda: (4, 2048))
+    monkeypatch.setattr(link_module, "docker_capacity", lambda: (4, 1024))
+    specs = []
 
-    with caplog.at_level(logging.WARNING):
-        limits = _resource_limits({"memory_mb": 8192, "cpus": 8})
+    def run_check(spec):
+        specs.append(spec)
+        return JobResult("succeeded", 0, "", "", 0.1)
 
-    assert limits["cpus"] == 4.0, "the daemon only has 4"
-    assert limits["memory_mb"] == 2048, "the daemon only has 2GB"
-    assert "docker daemon" in caplog.text
+    monkeypatch.setattr(link_module, "run_job", run_check)
+    ws = FakeWs()
 
+    async def check():
+        await link._on_readiness_test(ws, {"request_id": "check-1", "image": "ignored"})
+        await link._readiness_task
 
-def test_the_host_still_binds_when_it_is_the_smaller_ceiling(monkeypatch):
-    # A Linux provider running docker natively: the daemon reports the whole
-    # machine, so the OS headroom is what limits a job.
-    import nodeva_worker.link as link_module
-    monkeypatch.setattr(link_module, "detect_ram_mb", lambda: 8192)
-    monkeypatch.setattr(link_module, "detect_cpu_cores", lambda: 8)
-    monkeypatch.setattr(link_module, "docker_capacity", lambda: (8, 8192))
-
-    limits = _resource_limits({"memory_mb": 8192, "cpus": 8})
-
-    assert limits["memory_mb"] == 7168, "8192 host total minus 1024 headroom"
-    assert limits["cpus"] == 8.0
+    run(check())
+    assert ws.last()["accepted"] is True
+    assert specs[0].image == "alpine:3.20"
+    assert not specs[0].pull
+    assert not specs[0].network
+    assert link._build_heartbeat((4, 1024), True)["readiness_test"]["status"] == "passed"
 
 
-def test_an_unknown_docker_capacity_does_not_clamp_to_nothing(monkeypatch):
-    # docker_capacity returns (None, None) when docker cannot be asked. That
-    # must not be read as a zero ceiling, which would make every job
-    # unrunnable on a machine whose docker is merely not running yet.
-    import nodeva_worker.link as link_module
-    monkeypatch.setattr(link_module, "detect_ram_mb", lambda: 32768)
-    monkeypatch.setattr(link_module, "detect_cpu_cores", lambda: 16)
-    monkeypatch.setattr(link_module, "docker_capacity", lambda: (None, None))
-
-    limits = _resource_limits({"memory_mb": 8192, "cpus": 8})
-
-    assert limits["memory_mb"] == 8192
-    assert limits["cpus"] == 8.0
+def test_readiness_test_stays_clear_of_an_upcoming_booking(link):
+    import time
+    now = int(time.time() * 1000)
+    link.store.try_lock("soon", now + 30_000, now + 300_000, 4300)
+    ws = FakeWs()
+    run(link._on_readiness_test(ws, {"request_id": "check-2"}))
+    assert ws.last()["reason"] == "machine_busy"
+    assert link._readiness_task is None

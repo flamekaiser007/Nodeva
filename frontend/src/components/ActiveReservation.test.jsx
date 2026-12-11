@@ -63,7 +63,7 @@ describe('job polling', () => {
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: /submit job/i })) })
 
     await act(async () => { await vi.advanceTimersByTimeAsync(1000) })
-    expect(screen.getByText(/hi/)).toBeInTheDocument()
+    expect(screen.getByText(/^hi$/)).toBeInTheDocument()
     expect(onSettled).not.toHaveBeenCalled() // the 500ms debounce hasn't elapsed yet
 
     await act(async () => { await vi.advanceTimersByTimeAsync(500) })

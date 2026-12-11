@@ -94,7 +94,7 @@ test('forgot-password for a NONEXISTENT email returns the identical response, re
 
 test('a valid token resets the password, and the old password stops working', { skip }, async () => {
   const email = `recover-${crypto.randomUUID()}@test.local`;
-  await signup(email, 'old password here');
+  const { token: oldSession } = await signup(email, 'old password here');
   await forgotPassword(email);
   const token = mailer.lastToken();
 
@@ -103,19 +103,57 @@ test('a valid token resets the password, and the old password stops working', { 
   assert.match(body.message, /updated/i);
 
   assert.equal((await login(email, 'old password here')).status, 401);
+  assert.equal((await fetch(`${base}/reservations`, { headers: { authorization: `Bearer ${oldSession}` } })).status, 401);
   assert.equal((await login(email, 'brand new password here')).status, 200);
 });
 
-test('a reset token can only be used once', { skip }, async () => {
+test('a reset token can only be used once, even concurrently', { skip }, async () => {
   const email = `recover-${crypto.randomUUID()}@test.local`;
   await signup(email);
   await forgotPassword(email);
   const token = mailer.lastToken();
 
-  assert.equal((await resetPassword(token, 'first new password')).status, 200);
-  const second = await resetPassword(token, 'second new password');
-  assert.equal(second.status, 400);
-  assert.equal(second.body.error, 'invalid_or_expired_token');
+  const results = await Promise.all([
+    resetPassword(token, 'first new password'),
+    resetPassword(token, 'second new password'),
+  ]);
+  assert.deepEqual(results.map(({ status }) => status).sort(), [200, 400]);
+  assert.equal(results.find(({ status }) => status === 400).body.error, 'invalid_or_expired_token');
+});
+
+test('logout revokes that session while a second login stays valid', { skip }, async () => {
+  const email = `logout-${crypto.randomUUID()}@test.local`;
+  const { token } = await signup(email);
+  const { token: otherToken } = await (await login(email, 'correct horse battery staple')).json();
+  const headers = { authorization: `Bearer ${token}` };
+  assert.equal((await fetch(`${base}/auth/logout`, { method: 'POST', headers })).status, 204);
+  assert.equal((await fetch(`${base}/reservations`, { headers })).status, 401);
+  assert.equal((await fetch(`${base}/reservations`, { headers: { authorization: `Bearer ${otherToken}` } })).status, 200);
+});
+
+test('browser login issues an HttpOnly cookie and checks origins on sign-in and sign-out', { skip }, async () => {
+  const email = `cookie-${crypto.randomUUID()}@test.local`;
+  await signup(email);
+  const origin = new URL(process.env.FRONTEND_URL ?? 'http://localhost:5173').origin;
+  const browserLogin = (origin) => fetch(`${base}/auth/login`, {
+    method: 'POST', headers: { origin, 'content-type': 'application/json', 'x-nodeva-session': 'cookie' },
+    body: JSON.stringify({ email, password: 'correct horse battery staple' }),
+  });
+  assert.equal((await browserLogin('https://untrusted.example.test')).status, 403);
+  const result = await browserLogin(origin);
+  assert.equal(result.status, 200);
+  assert.equal(result.headers.get('access-control-allow-origin'), origin);
+  assert.equal(result.headers.get('access-control-allow-credentials'), 'true');
+  assert.equal(Object.hasOwn(await result.json(), 'token'), false);
+  const setCookie = result.headers.get('set-cookie');
+  assert.match(setCookie, /HttpOnly/i);
+  const cookie = setCookie.split(';')[0];
+  assert.equal((await fetch(`${base}/auth/session`, { headers: { cookie } })).status, 200);
+  assert.equal((await fetch(`${base}/auth/logout`, { method: 'POST', headers: { cookie, origin: 'https://untrusted.example.test' } })).status, 403);
+  const logout = await fetch(`${base}/auth/logout`, { method: 'POST', headers: { cookie, origin } });
+  assert.equal(logout.status, 204);
+  assert.match(logout.headers.get('set-cookie'), /^nodeva_session=;/);
+  assert.equal((await fetch(`${base}/auth/session`, { headers: { cookie } })).status, 401);
 });
 
 test('requesting a second reset invalidates the first, unused token', { skip }, async () => {

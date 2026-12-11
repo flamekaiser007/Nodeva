@@ -1,1 +1,165 @@
 @import "tailwindcss";
+
+.discover-hero {
+  background-color: #123b32;
+  background-image:
+    linear-gradient(90deg, #123b32 30%, transparent 87%),
+    repeating-linear-gradient(0deg, #d5ffe916 0 1px, transparent 1px 32px),
+    repeating-linear-gradient(90deg, #d5ffe916 0 1px, transparent 1px 32px),
+    radial-gradient(ellipse at 92% 25%, #266850, #123b32 72%);
+}
+
+.workflow-hero-image {
+  mask-image: linear-gradient(90deg, transparent, black 40%);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .workflow-hero {
+    animation: workflow-enter 480ms ease-out both;
+  }
+
+  .workflow-guide {
+    animation: workflow-enter 420ms ease-out 80ms both;
+  }
+
+  .workflow-guide + .workflow-guide {
+    animation-delay: 160ms;
+  }
+
+  .workflow-detail {
+    animation: workflow-enter 220ms ease-out both;
+  }
+
+  @keyframes workflow-enter {
+    from { opacity: 0; transform: translateY(8px); }
+    to { opacity: 1; transform: translateY(0); }
+  }
+}
+
+.landing-hero {
+  background-image: radial-gradient(ellipse at 0% 15%, #1b493a, transparent 65%);
+}
+
+.landing-image-shade {
+  background: linear-gradient(180deg, #0b2620, transparent 22%);
+}
+
+@media (min-width: 64rem) {
+  .landing-image-shade {
+    background: linear-gradient(90deg, #0b2620, transparent 26%);
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .landing-enter {
+    animation: workflow-enter 520ms ease-out var(--landing-delay, 0ms) both;
+  }
+
+  .landing-image img {
+    animation: landing-image-enter 850ms ease-out both;
+  }
+
+  .landing-card {
+    transition: translate 180ms ease-out, box-shadow 180ms ease-out, border-color 180ms ease-out;
+  }
+
+  .landing-card:hover {
+    translate: 0 -4px;
+    border-color: #9dbda9;
+    box-shadow: 0 10px 22px #153c3214;
+  }
+
+  .landing-arrow {
+    transition: transform 180ms ease-out;
+  }
+
+  .landing-action:hover .landing-arrow,
+  .landing-action:focus-visible .landing-arrow {
+    transform: translateX(4px);
+  }
+
+  @keyframes landing-image-enter {
+    from { opacity: 0.75; transform: scale(1.045); }
+    to { opacity: 1; transform: scale(1); }
+  }
+}
+
+.workspace-hero {
+  background-color: #123b32;
+  background-image:
+    radial-gradient(ellipse at 90% 0%, #32745980, transparent 65%),
+    repeating-linear-gradient(0deg, #c7f9db0e 0 1px, transparent 1px 30px),
+    repeating-linear-gradient(90deg, #c7f9db0e 0 1px, transparent 1px 30px);
+}
+
+.discover-banner {
+  background: radial-gradient(ellipse at 8% 0%, #245b47, transparent 70%), #0b2620;
+}
+
+.discover-banner-art {
+  mask-image: linear-gradient(180deg, transparent, black 22%);
+}
+
+@media (min-width: 40rem) {
+  .discover-banner-art { mask-image: linear-gradient(90deg, transparent, black 28%); }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .about-banner-art img {
+    animation: landing-image-enter 1200ms ease-out both;
+  }
+
+  @supports (animation-timeline: view()) {
+    .about-section-enter {
+      animation: workflow-enter linear both;
+      animation-timeline: view();
+      animation-range: entry 0% entry 40%;
+    }
+  }
+}
+
+.workspace-hero-action {
+  display: inline-flex;
+  gap: 0.75rem;
+  border-radius: 0.7rem;
+  background: #c7f9db;
+  color: #123b32;
+  padding: 0.65rem 0.9rem;
+  font-size: 0.875rem;
+  font-weight: 600;
+}
+
+.workspace-hero-action:hover {
+  background: white;
+}
+
+.marketplace :is(a, button, summary):focus-visible {
+  outline: 2px solid #2b6c56;
+  outline-offset: 3px;
+}
+
+:is(.workspace-hero, .discover-banner) :is(a, button):focus-visible {
+  outline-color: #c7f9db;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .workspace-card {
+    transition: border-color 180ms ease-out, box-shadow 180ms ease-out;
+  }
+
+  .workspace-card:hover,
+  .workspace-card:focus-within {
+    border-color: #acc6b6;
+    box-shadow: 0 8px 20px #153c3210;
+  }
+}
+
+html:has(.public-dialog[open]) {
+  overflow: hidden;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .public-dialog[open] {
+    animation: workflow-enter 220ms ease-out;
+  }
+}

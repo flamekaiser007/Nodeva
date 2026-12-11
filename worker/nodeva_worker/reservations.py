@@ -90,11 +90,17 @@ class ReservationStore:
         return int(time.time() * 1000)
 
     def _expire_stale(self, cur, now_ms: int) -> None:
-        """Release holds the platform never committed. Called inside the lock."""
+        """Expire abandoned holds and committed slots whose window ended."""
         cur.execute(
             "UPDATE local_reservations SET status=? "
             " WHERE status=? AND hold_expires_at IS NOT NULL AND hold_expires_at<=?",
             (RELEASED, HELD, now_ms),
+        )
+        # A committed slot is sold until its scheduled end even if its job
+        # finished early. Once the end passes, it no longer blocks bookings.
+        cur.execute(
+            "UPDATE local_reservations SET status=? WHERE status IN (?,?) AND ends_at<=?",
+            (COMPLETED, CONFIRMED, RUNNING, now_ms),
         )
 
     def try_lock(self, reservation_id: str, starts_at: int, ends_at: int,
@@ -192,6 +198,16 @@ class ReservationStore:
             "SELECT starts_at,ends_at FROM local_reservations WHERE reservation_id=?",
             (reservation_id,)).fetchone()
         return (row[0], row[1]) if row else None
+
+    def has_booking_within(self, horizon_ms: int) -> bool:
+        now = self._now_ms()
+        return self._db.execute(
+            """SELECT 1 FROM local_reservations
+                WHERE ends_at > ? AND starts_at < ?
+                  AND (status IN (?, ?) OR (status = ? AND hold_expires_at > ?))
+                LIMIT 1""",
+            (now, now + horizon_ms, CONFIRMED, RUNNING, HELD, now),
+        ).fetchone() is not None
 
     def live_count(self) -> int:
         now = self._now_ms()

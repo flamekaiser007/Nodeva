@@ -1,6 +1,8 @@
-import { useEffect, useState } from 'react'
+import MachineReadiness from './MachineReadiness'
+import { useEffect, useRef, useState } from 'react'
+import { formatMemory } from '../lib/resources'
 import { api, workerWsUrl } from '../api'
-import { toDatetimeLocalValue } from '../lib/datetime'
+import { nextLocalDayStart, toDatetimeLocalValue } from '../lib/datetime'
 
 function paise(p) { return `₹${(p / 100).toFixed(2)}` }
 
@@ -16,11 +18,20 @@ export default function ProviderDashboard() {
   const [error, setError] = useState(null)
   const [becoming, setBecoming] = useState(false)
   const [showEnroll, setShowEnroll] = useState(false)
+  const [existingNodeId, setExistingNodeId] = useState(null)
+  const [calendarNodeId, setCalendarNodeId] = useState(null)
+  const [calendarOpen, setCalendarOpen] = useState(false)
+  const calendarRef = useRef(null)
+
+  useEffect(() => {
+    if (calendarOpen && calendarNodeId) calendarRef.current?.focus()
+  }, [calendarOpen, calendarNodeId])
 
   async function load() {
     try {
       setDashboard(await api.providerDashboard())
       setNeedsProvider(false)
+      setError(null)
     } catch (e) {
       if (e.status === 404) setNeedsProvider(true)
       else setError(e.message)
@@ -55,21 +66,27 @@ export default function ProviderDashboard() {
     }
   }
 
-  if (error) {
-    return <div className="rounded bg-red-50 px-3 py-2 text-sm text-red-700">{error}</div>
+  if (error && !dashboard && !needsProvider) {
+    return <div role="alert" className="rounded-lg bg-red-50 px-4 py-3 text-sm text-red-700">{error}</div>
   }
 
   if (needsProvider) {
     return (
-      <div className="rounded-lg border border-neutral-200 bg-white p-6 text-center">
-        <p className="mb-3 text-neutral-600">
-          You're not sharing compute yet. One account, two roles -- becoming a
-          provider doesn't change how you rent GPUs.
-        </p>
-        <button onClick={handleBecomeProvider} disabled={becoming}
-          className="rounded bg-emerald-700 px-4 py-2 font-medium text-white hover:bg-emerald-800 disabled:opacity-50">
-          {becoming ? 'Setting up…' : 'Share your GPU'}
-        </button>
+      <div className="space-y-4">
+        {error && <p role="alert" className="rounded-lg bg-red-50 px-4 py-3 text-sm text-red-700">{error}</p>}
+        <div className="rounded-lg border border-neutral-200 bg-white p-6 text-center">
+          <p className="mb-3 text-neutral-600">
+            Share a CPU or GPU machine by enrolling it and setting when renters can book it.
+          </p>
+          <div className="flex items-center justify-center gap-3">
+            <button onClick={handleBecomeProvider} disabled={becoming}
+              className="rounded bg-emerald-700 px-4 py-2 font-medium text-white hover:bg-emerald-800 disabled:opacity-50">
+              {becoming ? 'Setting up…' : 'Share your GPU'}
+            </button>
+            <CalendarToggle open={calendarOpen} onClick={() => setCalendarOpen((value) => !value)} />
+          </div>
+        </div>
+        {calendarOpen && <CalendarEmptyState />}
       </div>
     )
   }
@@ -78,49 +95,169 @@ export default function ProviderDashboard() {
 
   const { reputation, earnings, nodes, disputes } = dashboard
 
+  const selectedNode = nodes.find((node) => node.node_id === calendarNodeId) ?? nodes[0]
+
+  function openCalendar(nodeId) {
+    setCalendarNodeId(nodeId)
+    setCalendarOpen(true)
+  }
+
   return (
-    <div className="space-y-4">
-      <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
-        <Stat label="Today" value={paise(earnings.today_paise)} />
-        <Stat label="This week" value={paise(earnings.week_paise)} />
-        <Stat label="This month" value={paise(earnings.month_paise)} />
-        <Stat label="All time" value={paise(earnings.available_paise)} />
-      </div>
+    <div className="space-y-6">
+      {error && <p role="alert" className="rounded-lg bg-red-50 px-4 py-3 text-sm text-red-700">{error}</p>}
+      <section aria-labelledby="provider-machines" className="rounded-2xl border border-[#dbe5df] bg-white p-4 shadow-sm sm:p-6">
+        <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
+          <h2 id="provider-machines" className="text-xl font-semibold tracking-tight text-neutral-900">My Machines</h2>
+          <div className="flex flex-wrap items-center gap-2">
+            <CalendarToggle open={calendarOpen} onClick={() => setCalendarOpen((value) => !value)} />
+            <button onClick={() => setShowEnroll((s) => !s)}
+              aria-expanded={showEnroll} className="rounded-lg bg-[#123b32] px-3 py-2 text-sm font-semibold text-white hover:bg-emerald-800">
+              {showEnroll ? 'Close enrollment' : 'Enroll a node'}
+            </button>
+          </div>
+        </div>
 
-      <div className="rounded-lg border border-neutral-200 bg-white p-4">
-        <div className="flex items-center justify-between text-sm">
-          <span className="font-medium text-neutral-700">Reputation</span>
-          <span className="text-neutral-500">
-            {reputation.jobs_total} jobs
-            {reputation.reliability !== null && (
-              <> · {(reputation.reliability * 100).toFixed(0)}% reliable</>
+        {showEnroll && <EnrollNodeForm onEnrolled={(existingId) => { setExistingNodeId(existingId ?? null); setShowEnroll(false); load() }} />}
+
+        {nodes.length === 0 && !showEnroll && (
+          <div className="rounded-lg border border-dashed border-neutral-300 bg-neutral-50 p-6 text-center text-neutral-500">
+            No machines enrolled yet.
+          </div>
+        )}
+
+        <div className="mt-4 grid gap-3">
+          {existingNodeId && <p role="status" className="text-sm text-neutral-600">This identity is already enrolled. Reconnect the worker for machine <code>{existingNodeId}</code> below.</p>}
+          {nodes.map((n) => <NodeCard key={n.node_id} node={n} onRetired={load}
+            onSchedule={() => openCalendar(n.node_id)} />)}
+        </div>
+      </section>
+      {calendarOpen && <section ref={calendarRef} tabIndex={-1} id="provider-availability-calendar" aria-labelledby="provider-schedule"
+        className="rounded-xl border border-[#dbe5df] bg-white p-4 shadow-sm">
+        <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+          <h2 id="provider-schedule" className="text-lg font-semibold text-neutral-900">Availability schedule</h2>
+          <button type="button" onClick={() => setCalendarOpen(false)}
+            className="rounded-md px-2 py-1 text-sm font-medium text-neutral-700 hover:bg-neutral-100">Close schedule</button>
+        </div>
+        {nodes.length > 0 ? (
+          <>
+            {nodes.length > 1 && (
+              <label className="mb-3 flex items-center gap-2 text-sm text-neutral-600">
+                Machine
+                <select value={selectedNode.node_id}
+                  onChange={(e) => setCalendarNodeId(e.target.value)}
+                  className="rounded border border-neutral-300 bg-white px-2 py-1.5">
+                  {nodes.map((node) => <option key={node.node_id} value={node.node_id}>{node.gpu_model || 'CPU-only node'} · {node.node_id.slice(0, 8)}</option>)}
+                </select>
+              </label>
             )}
-          </span>
+            <AvailabilityCalendar
+              key={selectedNode.node_id}
+              node={selectedNode}
+              onUpdated={load}
+            />
+          </>
+        ) : <CalendarEmptyState />}
+      </section>}
+      <section aria-labelledby="provider-earnings" className="space-y-3">
+        <h2 id="provider-earnings" className="text-xl font-semibold tracking-tight text-neutral-900">Earnings &amp; reputation</h2>
+        <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+          <Stat label="Today" value={paise(earnings.today_paise)} />
+          <Stat label="This week" value={paise(earnings.week_paise)} />
+          <Stat label="This month" value={paise(earnings.month_paise)} />
+          <Stat label="All time" value={paise(earnings.available_paise)} />
         </div>
-      </div>
 
-      {disputes.length > 0 && <DisputeHistory disputes={disputes} />}
-
-      <div className="flex items-center justify-between">
-        <h3 className="font-semibold text-neutral-800">My Machines</h3>
-        <button onClick={() => setShowEnroll((s) => !s)}
-          className="text-sm text-emerald-700 hover:underline">
-          {showEnroll ? 'cancel' : '+ enroll a node'}
-        </button>
-      </div>
-
-      {showEnroll && <EnrollNodeForm onEnrolled={() => { setShowEnroll(false); load() }} />}
-
-      {nodes.length === 0 && !showEnroll && (
-        <div className="rounded-lg border border-dashed border-neutral-300 bg-neutral-50 p-6 text-center text-neutral-500">
-          No machines enrolled yet.
+        <div className="rounded-lg border border-neutral-200 bg-white p-4">
+          <div className="flex items-center justify-between text-sm">
+            <span className="font-medium text-neutral-700">Reputation</span>
+            <span className="text-neutral-500">
+              {reputation.jobs_total} jobs
+              {reputation.reliability !== null && (
+                <> · {(reputation.reliability * 100).toFixed(0)}% reliable</>
+              )}
+            </span>
+          </div>
         </div>
-      )}
 
-      <div className="grid gap-3">
-        {nodes.map((n) => <NodeCard key={n.node_id} node={n} onRetired={load} />)}
-      </div>
+        {disputes.length > 0 && <DisputeHistory disputes={disputes} />}
+      </section>
     </div>
+  )
+}
+
+function CalendarIcon() {
+  return (
+    <svg aria-hidden="true" viewBox="0 0 20 20" fill="none" className="h-5 w-5" stroke="currentColor" strokeWidth="1.6">
+      <rect x="2.5" y="4" width="15" height="13" rx="2" />
+      <path d="M6.5 2.5v3M13.5 2.5v3M2.5 8h15M6 11h2m3 0h2m-7 3h2m3 0h2" strokeLinecap="round" />
+    </svg>
+  )
+}
+
+function CalendarToggle({ open, onClick }) {
+  return (
+    <button type="button" onClick={onClick}
+      className="rounded-md border border-neutral-200 bg-white p-2 text-neutral-700 hover:bg-neutral-50"
+      aria-label={open ? 'Close availability calendar' : 'Open availability calendar'}
+      aria-expanded={open} title={open ? 'Close calendar' : 'Open calendar'}>
+      <CalendarIcon />
+    </button>
+  )
+}
+
+function CalendarEmptyState() {
+  const [monthOffset, setMonthOffset] = useState(0)
+  const monthStart = new Date()
+  monthStart.setHours(0, 0, 0, 0)
+  monthStart.setDate(1)
+  monthStart.setMonth(monthStart.getMonth() + monthOffset)
+  const gridStart = new Date(monthStart)
+  gridStart.setDate(1 - gridStart.getDay())
+  const daysInMonth = new Date(monthStart.getFullYear(), monthStart.getMonth() + 1, 0).getDate()
+  const count = Math.ceil((monthStart.getDay() + daysInMonth) / 7) * 7
+  const days = Array.from({ length: count }, (_, index) => {
+    const day = new Date(gridStart)
+    day.setDate(day.getDate() + index)
+    return day
+  })
+
+  return (
+    <section className="rounded-lg border border-neutral-200 bg-white p-4 shadow-sm" aria-label="Availability calendar">
+      <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+        <div>
+          <h3 className="font-semibold text-neutral-800">Availability calendar</h3>
+          <p className="text-sm text-neutral-500">No machine selected</p>
+        </div>
+        <div className="flex items-center gap-2 text-sm">
+          <button type="button" onClick={() => setMonthOffset((value) => value - 1)} className="rounded px-2 py-1 hover:bg-neutral-100" aria-label="Previous month">←</button>
+          <span className="min-w-36 text-center font-medium text-neutral-700">
+            {monthStart.toLocaleDateString(undefined, { month: 'long', year: 'numeric' })}
+          </span>
+          <button type="button" onClick={() => setMonthOffset((value) => value + 1)} className="rounded px-2 py-1 hover:bg-neutral-100" aria-label="Next month">→</button>
+        </div>
+      </div>
+      <div className="grid grid-cols-7 overflow-hidden rounded-lg border border-neutral-200" role="grid" aria-label="Empty monthly availability calendar">
+        {['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'].map((name) => (
+          <div key={name} role="columnheader" className="border-b border-r border-neutral-200 bg-neutral-50 px-1 py-2 text-center font-semibold text-neutral-500 sm:px-2">{name}</div>
+        ))}
+        {days.map((day) => {
+          const inMonth = day.getMonth() === monthStart.getMonth()
+          return (
+            <div key={day.getTime()} role="gridcell" aria-label={day.toLocaleDateString()}
+              className={`min-h-20 border-b border-r border-neutral-200 p-1.5 sm:min-h-24 sm:p-2 ${inMonth ? 'bg-white' : 'bg-neutral-50 text-neutral-300'}`}>
+              <div className={`flex h-6 w-6 items-center justify-center rounded-full text-xs font-medium ${isSameCalendarDate(day, new Date()) ? 'bg-emerald-700 text-white' : inMonth ? 'text-neutral-700' : 'text-neutral-300'}`}>
+                {day.getDate()}
+              </div>
+            </div>
+          )
+        })}
+      </div>
+      <p className="mt-3 text-sm text-neutral-500">The calendar is available now. Machine availability and bookings will appear here when a machine is enrolled.</p>
+      <div className="mt-2 flex gap-3 text-xs text-neutral-500">
+        <span><i className="mr-1 inline-block h-2.5 w-2.5 rounded-sm bg-emerald-500" />Provider window</span>
+        <span><i className="mr-1 inline-block h-2.5 w-2.5 rounded-sm bg-rose-500" />Booked / running</span>
+      </div>
+    </section>
   )
 }
 
@@ -173,15 +310,14 @@ function DisputeHistory({ disputes }) {
 
 function Stat({ label, value }) {
   return (
-    <div className="rounded-lg border border-neutral-200 bg-white p-3 text-center">
+    <div className="workspace-card rounded-xl border border-[#dbe5df] bg-white px-4 py-3">
       <div className="text-xs text-neutral-500">{label}</div>
-      <div className="text-lg font-semibold text-neutral-800">{value}</div>
+      <div className="mt-1 text-xl font-semibold tabular-nums tracking-tight text-[#153c32]">{value}</div>
     </div>
   )
 }
 
-function NodeCard({ node, onRetired }) {
-  const gpu = node.heartbeat?.gpu
+function NodeCard({ node, onRetired, onSchedule }) {
   const [isWindows, setIsWindows] = useState(defaultIsWindows)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState(null)
@@ -192,7 +328,7 @@ function NodeCard({ node, onRetired }) {
     // api/server.js's POST /nodes/:id/retire. window.confirm here is a
     // deliberately cheap guard against a stray click; the real safety
     // check is the backend's, not this one.
-    if (!window.confirm(`Remove ${node.gpu_model}? This machine will stop appearing to renters.`)) return
+    if (!window.confirm(`Remove ${node.gpu_model || 'CPU-only node'}? This machine will stop appearing to renters.`)) return
     setBusy(true); setError(null)
     try {
       await api.retireNode(node.node_id)
@@ -203,64 +339,61 @@ function NodeCard({ node, onRetired }) {
     }
   }
 
+  const { label, tone, action } = machineStatus(node)
+  const available = node.online && node.rentable?.cpu_cores > 0 && node.rentable.ram_mb > 0
+  const gpu = node.online ? node.heartbeat?.gpu : null
+
   return (
-    <div className="rounded-lg border border-neutral-200 bg-white p-4">
-      <div className="flex items-center justify-between">
-        <div className="flex items-center gap-2">
-          <span className={`h-2 w-2 rounded-full ${node.online ? 'bg-emerald-500' : 'bg-neutral-300'}`} />
-          <span className="font-semibold text-neutral-800">{node.gpu_model}</span>
+    <article className="workspace-card rounded-xl border border-[#dbe5df] bg-[#f8faf7] p-4 sm:p-5">
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div className="min-w-0">
+          <h3 className="break-words text-lg font-semibold text-neutral-900">{node.gpu_model || 'CPU-only node'}</h3>
+          <p className="mt-0.5 text-sm tabular-nums text-neutral-600">{paise(node.price_paise_hr)}/hr</p>
         </div>
-        <div className="flex items-center gap-3">
-          <span className="text-sm text-neutral-500">{node.online ? 'ONLINE' : 'OFFLINE'}</span>
-          <button onClick={handleRemove} disabled={busy}
-            className="text-xs font-medium text-red-600 hover:underline disabled:opacity-40">
-            {busy ? 'Removing…' : 'Remove'}
-          </button>
-        </div>
+        <span className={`rounded-full px-2.5 py-1 text-xs font-semibold ${tone}`}>{label}</span>
       </div>
-      {error && <div className="mt-1 text-xs text-red-600">{error}</div>}
-      <div className="mt-1 text-sm text-neutral-500">
-        {(node.gpu_vram_mb / 1024).toFixed(0)} GB VRAM · {node.cpu_cores} cores ·{' '}
-        {(node.ram_mb / 1024).toFixed(0)} GB RAM · {paise(node.price_paise_hr)}/hr
+      {action && <p className="mt-2 text-sm text-neutral-600">{action}</p>}
+      {available && (
+        <dl className="mt-3 grid grid-cols-2 gap-3 rounded-lg border border-[#e2ebe5] bg-white p-3 text-sm sm:grid-cols-3">
+          <div><dt className="text-xs text-neutral-500">CPU</dt><dd className="font-medium">{node.rentable.cpu_cores} cores</dd></div>
+          <div><dt className="text-xs text-neutral-500">RAM</dt><dd className="font-medium">{formatMemory(node.rentable.ram_mb)}</dd></div>
+          <div><dt className="text-xs text-neutral-500">GPU memory</dt><dd className="font-medium">{node.rentable.gpu_available ? formatMemory(node.rentable.gpu_vram_mb) : 'CPU only'}</dd></div>
+        </dl>
+      )}
+      <div className="mt-4 flex flex-wrap items-center gap-2">
+        <button type="button" onClick={onSchedule}
+          className="rounded-lg border border-[#baccbf] bg-white px-3 py-1.5 text-sm font-semibold text-[#123b32] hover:bg-emerald-50">
+          Manage availability
+        </button>
+        <button type="button" onClick={handleRemove} disabled={busy}
+          className="ml-auto rounded-md px-2 py-1.5 text-xs font-medium text-red-700 hover:bg-red-50 disabled:opacity-40">
+          {busy ? 'Retiring…' : 'Retire listing'}
+        </button>
       </div>
-      {node.online && gpu ? (
-        <div className="mt-2 flex gap-4 text-xs text-neutral-500">
-          <span>GPU util: {gpu.utilization_pct ?? '—'}%</span>
-          <span>Free VRAM: {gpu.vram_free_mb != null ? `${(gpu.vram_free_mb / 1024).toFixed(1)} GB` : '—'}</span>
-          <span>Temp: {gpu.temperature_c ?? '—'}°C</span>
-        </div>
-      ) : node.online && node.heartbeat ? (
-        // A heartbeat DID arrive -- confirmed against the real API response
-        // (age_ms present, non-null) -- but its `gpu` field is null, which
-        // is the correct, expected shape for a CPU-only worker or one where
-        // nvidia-smi found nothing (see worker/nodeva_worker/hardware.py's
-        // NoGpu path). Showing "waiting for first heartbeat" here would have
-        // been permanently wrong for any such node -- it already reported in,
-        // it just has no GPU to report on.
-        <div className="mt-2 text-xs text-neutral-400">
-          CPU-only node · {node.heartbeat.live_reservations ?? 0} active reservation(s)
-        </div>
-      ) : node.online ? (
-        <div className="mt-2 text-xs text-neutral-400">waiting for first heartbeat…</div>
-      ) : (
-        // node.online now gates all three branches above -- a real,
-        // live-caught bug: the backend's `heartbeats` map (api/server.js)
-        // keeps a node's LAST heartbeat in memory forever, even after it
-        // disconnects, so a node that had ever reported in before going
-        // offline fell into the "CPU-only node" branch above (stale
-        // heartbeat, no online check) instead of ever reaching this one.
-        //
-        // Separately: node_id was never shown anywhere in this UI, but
-        // it's a REQUIRED argument to actually run the worker
-        // (worker/run_worker.py --node-id ...) -- enrolling only ever
-        // registers metadata, nothing shows up online until that separate,
-        // long-lived process is running. Without this, a provider had no
-        // way to discover the one piece of information they need to start it.
-        <div className="mt-2 rounded border border-neutral-200 bg-neutral-50 p-2 text-xs text-neutral-600">
-          <p className="mb-1">
-            Offline. Run this on the machine to bring it online (needs the
-            same identity you enrolled with):
+      {error && <p role="alert" className="mt-2 text-sm text-red-700">{error}</p>}
+
+      <details className="mt-4 border-t border-[#dbe5df] pt-3 text-sm">
+        <summary className="cursor-pointer font-medium text-neutral-800">Worker diagnostics</summary>
+        <MachineReadiness node={node} />
+        {gpu && (
+          <p className="mt-2 text-xs text-neutral-600">
+            Machine-wide readings · GPU load {gpu.utilization_pct ?? '—'}% · Temperature {gpu.temperature_c ?? '—'}°C
           </p>
+        )}
+        {node.hardware_mismatch && <HardwareMismatchNotice mismatches={node.hardware_mismatch} />}
+      </details>
+      <details className="mt-3 text-xs text-neutral-600">
+        <summary className="cursor-pointer text-sm font-medium text-neutral-800">Worker identity and controls</summary>
+        <div className="mt-2 space-y-1">
+          <p>Machine ID <code>{node.node_id}</code></p>
+          <p className="break-all">Enrolled public key <code>{node.public_key_hex}</code></p>
+          <p>Use the same <code>--identity-path</code> you used when enrolling.</p>
+          <p>After active jobs finish, press Ctrl+C in the worker terminal to go offline.</p>
+        </div>
+      </details>
+      {!node.online && (
+        <div className="mt-3 rounded-lg border border-neutral-200 bg-white p-3 text-xs text-neutral-600">
+          <p className="mb-2 font-medium text-neutral-800">Reconnect worker</p>
           <PlatformSnippet isWindows={isWindows} setIsWindows={setIsWindows}
             unix={`nodeva-worker \\
   --node-id ${node.node_id} \\
@@ -270,10 +403,26 @@ function NodeCard({ node, onRetired }) {
           />
         </div>
       )}
-      {node.hardware_mismatch && <HardwareMismatchNotice mismatches={node.hardware_mismatch} />}
-      <AvailabilityForm nodeId={node.node_id} />
-    </div>
+    </article>
   )
+}
+
+function machineStatus(node) {
+  const neutral = 'bg-neutral-200 text-neutral-800'
+  const warning = 'bg-amber-100 text-amber-900'
+  if (!node.online) return { label: 'Worker offline', tone: neutral }
+  if (node.heartbeat?.docker_reachable === false) {
+    return { label: 'Docker unreachable', tone: warning, action: 'Start Docker on this machine.' }
+  }
+  if (!node.heartbeat) return { label: 'Checking worker', tone: neutral, action: 'Waiting for the first heartbeat.' }
+  if (!node.rentable?.cpu_cores || !node.rentable?.ram_mb) {
+    return { label: 'Capacity unavailable', tone: warning, action: 'Check Docker and the worker version in diagnostics.' }
+  }
+  if (node.has_open_window === false) {
+    return { label: 'No open windows', tone: warning, action: 'Add or extend a booking window to make this machine available.' }
+  }
+  if (node.has_open_window === true) return { label: 'Bookable', tone: 'bg-emerald-100 text-emerald-900' }
+  return { label: 'Worker connected', tone: neutral }
 }
 
 // A real, significant gap this closes: api.addAvailability existed in
@@ -284,15 +433,32 @@ function NodeCard({ node, onRetired }) {
 // matching every other filter, or being priced attractively; every node
 // that ever worked in this project before now had its availability set
 // via a manual curl call, not through the app.
-function AvailabilityForm({ nodeId }) {
+function AvailabilityCalendar({ node, onUpdated }) {
   const now = new Date()
   const in1h = new Date(now.getTime() + 60 * 60 * 1000)
   const in1w = new Date(now.getTime() + 7 * 24 * 60 * 60 * 1000)
   const [start, setStart] = useState(toDatetimeLocalValue(in1h))
   const [end, setEnd] = useState(toDatetimeLocalValue(in1w))
+  const [monthOffset, setMonthOffset] = useState(0)
   const [busy, setBusy] = useState(false)
+  const [removing, setRemoving] = useState(null)
   const [error, setError] = useState(null)
   const [added, setAdded] = useState(null)
+  const [notice, setNotice] = useState(null)
+
+  const monthStart = new Date()
+  monthStart.setHours(0, 0, 0, 0)
+  monthStart.setDate(1)
+  monthStart.setMonth(monthStart.getMonth() + monthOffset)
+  const gridStart = new Date(monthStart)
+  gridStart.setDate(1 - gridStart.getDay())
+  const daysInMonth = new Date(monthStart.getFullYear(), monthStart.getMonth() + 1, 0).getDate()
+  const gridDayCount = Math.ceil((monthStart.getDay() + daysInMonth) / 7) * 7
+  const days = Array.from({ length: gridDayCount }, (_, i) => {
+    const day = new Date(gridStart)
+    day.setDate(day.getDate() + i)
+    return day
+  })
 
   async function submit(e) {
     e.preventDefault()
@@ -302,8 +468,9 @@ function AvailabilityForm({ nodeId }) {
       // toDatetimeLocalValue's own local getters -- the same round trip
       // SearchForm.jsx uses, deliberately kept in sync via the shared
       // ../lib/datetime helper rather than reimplemented here.
-      await api.addAvailability(nodeId, new Date(start).toISOString(), new Date(end).toISOString())
+      await api.addAvailability(node.node_id, new Date(start).toISOString(), new Date(end).toISOString())
       setAdded({ start, end })
+      onUpdated?.()
     } catch (e) {
       setError(e.message)
     } finally {
@@ -311,37 +478,131 @@ function AvailabilityForm({ nodeId }) {
     }
   }
 
+  async function removeWindow(window) {
+    const key = `${window.start}-${window.end}`
+    setRemoving(key); setError(null); setNotice(null)
+    try {
+      await api.removeAvailability(node.node_id, new Date(window.start).toISOString(), new Date(window.end).toISOString())
+      setNotice('Availability window removed. Existing reservations stay in place.')
+      onUpdated?.()
+    } catch (e) {
+      setError(e.message)
+    } finally {
+      setRemoving(null)
+    }
+  }
+
+  const availability = node.availability ?? []
+  const bookings = node.bookings ?? []
+
   return (
-    <form onSubmit={submit} className="mt-2 rounded border border-neutral-200 p-2 text-xs">
-      <p className="mb-1.5 font-medium text-neutral-600">
-        Add an availability window (a node with none is never bookable, no matter what else matches):
-      </p>
-      <div className="flex flex-wrap items-end gap-2">
-        <label className="flex flex-col gap-0.5">
-          <span className="text-neutral-500">Start</span>
-          <input type="datetime-local" value={start} onChange={(e) => setStart(e.target.value)}
-            className="rounded border border-neutral-300 px-1.5 py-1" />
-        </label>
-        <label className="flex flex-col gap-0.5">
-          <span className="text-neutral-500">End</span>
-          <input type="datetime-local" value={end} onChange={(e) => setEnd(e.target.value)}
-            className="rounded border border-neutral-300 px-1.5 py-1" />
-        </label>
-        <button disabled={busy}
-          className="rounded bg-neutral-800 px-3 py-1.5 font-medium text-white hover:bg-neutral-900 disabled:opacity-50">
-          {busy ? 'Adding…' : '+ Add window'}
-        </button>
+    <section className="mt-3 rounded border border-neutral-200 p-3 text-xs" aria-label={`${node.gpu_model || 'Machine'} availability calendar`}>
+      <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+        <div>
+          <h4 className="font-semibold text-neutral-700">Availability calendar</h4>
+          <p className="text-neutral-500">{node.gpu_model || 'CPU-only machine'}</p>
+          <p className="text-neutral-400">Times shown in {Intl.DateTimeFormat().resolvedOptions().timeZone}.</p>
+        </div>
+        <div className="flex items-center gap-2">
+          <button type="button" onClick={() => setMonthOffset((v) => v - 1)} className="rounded px-2 py-1 hover:bg-neutral-100" aria-label="Previous month">←</button>
+          <span className="min-w-36 text-center font-medium text-neutral-700">{monthStart.toLocaleDateString(undefined, { month: 'long', year: 'numeric' })}</span>
+          <button type="button" onClick={() => setMonthOffset((v) => v + 1)} className="rounded px-2 py-1 hover:bg-neutral-100" aria-label="Next month">→</button>
+        </div>
       </div>
-      {error && <p className="mt-1 text-red-600">{error}</p>}
-      {added && <p className="mt-1 text-emerald-700">✓ Added -- bookable from {added.start} to {added.end} (local time).</p>}
-    </form>
+
+      <div className="mb-2 flex flex-wrap gap-3 text-neutral-500">
+        <span><i className="mr-1 inline-block h-2.5 w-2.5 rounded-sm bg-emerald-500" />Provider window</span>
+        <span><i className="mr-1 inline-block h-2.5 w-2.5 rounded-sm bg-rose-500" />Booked / running</span>
+      </div>
+
+      <div className="grid grid-cols-7 overflow-hidden rounded-lg border border-neutral-200" role="grid" aria-label="Monthly availability calendar">
+        {['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'].map((name) => (
+          <div key={name} role="columnheader" className="border-b border-r border-neutral-200 bg-neutral-50 px-1 py-2 text-center font-semibold text-neutral-500 sm:px-2">{name}</div>
+        ))}
+        {days.map((day) => {
+          const dayStart = day.getTime()
+          const dayEnd = nextLocalDayStart(day)
+          const openToday = availability.filter((w) => w.start < dayEnd && w.end > dayStart)
+          const bookedToday = bookings.filter((b) => b.start < dayEnd && b.end > dayStart)
+          const inMonth = day.getMonth() === monthStart.getMonth()
+          return (
+            <div key={dayStart} role="gridcell" aria-label={`${day.toLocaleDateString()}${openToday.length ? ', available' : ''}${bookedToday.length ? ', booked' : ''}`}
+              className={`min-h-20 border-b border-r border-neutral-200 p-1.5 sm:min-h-24 sm:p-2 ${inMonth ? 'bg-white' : 'bg-neutral-50 text-neutral-300'}`}>
+              <div className={`mb-1.5 flex h-6 w-6 items-center justify-center rounded-full text-xs font-medium ${isSameCalendarDate(day, new Date()) ? 'bg-emerald-700 text-white' : inMonth ? 'text-neutral-700' : 'text-neutral-300'}`}>
+                {day.getDate()}
+              </div>
+              <div className="grid gap-1">
+                {openToday.map((w) => <CalendarDayEvent key={`open-${w.start}-${w.end}`} event={w} dayStart={dayStart} dayEnd={dayEnd} kind="open" label="Provider window" />)}
+                {bookedToday.map((b) => <CalendarDayEvent key={`booked-${b.reservation_id ?? `${b.start}-${b.end}`}`} event={b} dayStart={dayStart} dayEnd={dayEnd} kind={b.status === 'running' ? 'running' : 'booked'} label={b.status === 'running' ? 'Running' : 'Booked'} />)}
+              </div>
+            </div>
+          )
+        })}
+      </div>
+
+      <div className="mt-3 grid gap-1.5">
+        <strong className="text-neutral-600">Manage provider windows</strong>
+        {availability.length === 0 ? <span className="text-neutral-500">No future windows set.</span> : availability.map((w) => {
+          const key = `${w.start}-${w.end}`
+          return (
+            <div key={key} className="flex flex-wrap items-center justify-between gap-2 rounded bg-emerald-50 px-2 py-1.5 text-emerald-900">
+              <span>{new Date(w.start).toLocaleString()} → {new Date(w.end).toLocaleString()}</span>
+              <button type="button" onClick={() => removeWindow(w)} disabled={removing === key}
+                className="font-medium text-rose-700 hover:underline disabled:opacity-50">
+                {removing === key ? 'Removing…' : 'Remove window'}
+              </button>
+            </div>
+          )
+        })}
+        {bookings.length > 0 && (
+          <details className="mt-1">
+            <summary className="cursor-pointer font-medium text-neutral-600">Booked reservations ({bookings.length})</summary>
+            <div className="mt-1 grid gap-1">
+              {bookings.map((b) => (
+                <div key={`${b.start}-${b.end}`} className="rounded bg-rose-50 px-2 py-1.5 text-rose-800">
+                  {b.status.replace('_', ' ')} · {new Date(b.start).toLocaleString()} → {new Date(b.end).toLocaleString()}
+                  {b.reservation_id && <span className="ml-2 font-mono text-[10px]">ID {b.reservation_id}</span>}
+                </div>
+              ))}
+            </div>
+          </details>
+        )}
+      </div>
+
+      <form onSubmit={submit} className="mt-3 border-t border-neutral-200 pt-3">
+        <p className="mb-1.5 font-medium text-neutral-600">Add a provider availability window:</p>
+        <div className="flex flex-wrap items-end gap-2">
+          <label className="flex flex-col gap-0.5"><span className="text-neutral-500">Start</span><input type="datetime-local" value={start} onChange={(e) => setStart(e.target.value)} className="rounded border border-neutral-300 px-1.5 py-1" /></label>
+          <label className="flex flex-col gap-0.5"><span className="text-neutral-500">End</span><input type="datetime-local" value={end} onChange={(e) => setEnd(e.target.value)} className="rounded border border-neutral-300 px-1.5 py-1" /></label>
+          <button disabled={busy} className="rounded bg-neutral-800 px-3 py-1.5 font-medium text-white hover:bg-neutral-900 disabled:opacity-50">{busy ? 'Adding…' : '+ Add window'}</button>
+        </div>
+        {error && <p className="mt-1 text-red-600">{error}</p>}
+        {notice && <p className="mt-1 text-emerald-700">{notice}</p>}
+        {added && <p className="mt-1 text-emerald-700">✓ Added -- bookable from {added.start} to {added.end} (local time).</p>}
+      </form>
+    </section>
   )
+}
+
+function isSameCalendarDate(a, b) {
+  return a.getFullYear() === b.getFullYear() && a.getMonth() === b.getMonth() && a.getDate() === b.getDate()
+}
+
+function CalendarDayEvent({ event, dayStart, dayEnd, kind, label }) {
+  const start = Math.max(event.start, dayStart)
+  const end = Math.min(event.end, dayEnd)
+  const zone = Intl.DateTimeFormat().resolvedOptions().timeZone
+  const exactRange = `${new Date(event.start).toLocaleString()} → ${new Date(event.end).toLocaleString()} (${zone})`
+  const title = `${label}: ${exactRange}${event.reservation_id ? ` · Reservation ${event.reservation_id}` : ''}`
+  const shortTime = (date) => new Intl.DateTimeFormat('en', { hour: 'numeric', minute: '2-digit' }).format(date).replace(' AM', 'a').replace(' PM', 'p').replace(' ', '')
+  const colors = { open: 'bg-emerald-100 text-emerald-800', booked: 'bg-rose-100 text-rose-800', running: 'bg-blue-100 text-blue-800' }
+  return <div title={title} aria-label={`${label}, ${exactRange}`} className={`truncate rounded px-1 py-0.5 text-[9px] font-medium sm:text-[10px] ${colors[kind]}`}>{label} <span className="hidden sm:inline">{start === dayStart && end === dayEnd ? 'All day' : shortTime(new Date(start)) + '–' + (end === dayEnd ? 'midnight' : shortTime(new Date(end)))}</span></div>
 }
 
 const MISMATCH_FIELD = {
   cpu_cores: { label: 'CPU cores', format: (v) => `${v} cores` },
-  ram_mb: { label: 'RAM', format: (v) => `${(v / 1024).toFixed(0)} GB` },
-  gpu_vram_mb: { label: 'GPU VRAM', format: (v) => `${(v / 1024).toFixed(0)} GB` },
+  ram_mb: { label: 'RAM', format: formatMemory },
+  gpu_vram_mb: { label: 'GPU VRAM', format: formatMemory },
 }
 
 // Self-reported, both sides -- see api/server.js's checkHardwareMismatch
@@ -409,24 +670,26 @@ function EnrollNodeForm({ onEnrolled }) {
   // something the provider already typed for a field.
   function handlePaste(raw) {
     setPubKey(raw)
+    setDetected(null)
+    setNoGpuDetected(false)
     let parsed
     try {
       parsed = JSON.parse(raw)
     } catch {
       return // not JSON -- treat as a bare public key, nothing else to fill
     }
-    if (!parsed.public_key_hex) return
+    if (!parsed?.public_key_hex) return
     setPubKey(parsed.public_key_hex)
     const filled = []
+    if ('gpu_model' in parsed && !parsed.gpu_model) { setGpuModel(''); setVram('') }
     if (parsed.gpu_model) { setGpuModel(parsed.gpu_model); filled.push('GPU model') }
-    if (parsed.gpu_vram_gb != null) { setVram(String(parsed.gpu_vram_gb)); filled.push('VRAM') }
+    if (parsed.gpu_model && parsed.gpu_vram_gb != null) { setVram(String(parsed.gpu_vram_gb)); filled.push('VRAM') }
     if (parsed.cpu_cores != null) { setCores(String(parsed.cpu_cores)); filled.push('CPU cores') }
     if (parsed.ram_gb != null) { setRam(String(parsed.ram_gb)); filled.push('RAM') }
     setDetected(filled)
     // hardware.py's own honest-unknown posture: gpu_model: null means the
-    // worker genuinely found no nvidia-smi-visible GPU on this machine
-    // (a CPU-only box, or a non-NVIDIA GPU like Apple Silicon or an AMD
-    // card -- nvidia-smi can't see either). Worth saying outright, since
+    // worker genuinely found no supported Docker GPU runtime on this machine
+    // (a CPU-only box or an unsupported device). Worth saying outright, since
     // leaving GPU model blank with no explanation just looks broken.
     setNoGpuDetected('gpu_model' in parsed && parsed.gpu_model == null)
   }
@@ -438,14 +701,15 @@ function EnrollNodeForm({ onEnrolled }) {
     try {
       const result = await api.enrollNode({
         public_key_hex: pubKey.trim(),
-        gpu_model: gpuModel,
-        gpu_vram_mb: Number(vram) * 1024,
+        gpu_model: gpuModel.trim() || null,
+        gpu_vram_mb: gpuModel.trim() ? Math.round(Number(vram) * 1024) : 0,
         cpu_cores: Number(cores),
-        ram_mb: Number(ram) * 1024,
+        ram_mb: Math.round(Number(ram) * 1024),
         price_paise_hr: Math.round(Number(price) * 100),
       })
       nodeId = result.node_id
     } catch (e) {
+      if (e.status === 409 && e.body?.node_id) { onEnrolled(e.body.node_id); return }
       setError(e.message)
       setBusy(false)
       return
@@ -488,10 +752,9 @@ function EnrollNodeForm({ onEnrolled }) {
         windows={`pip install "nodeva-worker @ git+https://github.com/flamekaiser007/Nodeva.git#subdirectory=worker"`}
       />
       <p className="text-xs text-neutral-500">
-        Then run this and paste its output below (the worker generates and
+        Start Docker, then run this and paste its output below (the worker generates and
         keeps the private key -- it never leaves that machine). This also
-        detects and fills in your real GPU model, VRAM, CPU cores, and
-        RAM, so you don't have to type them in by hand:
+        fills in your GPU details and the CPU and RAM available to containers:
       </p>
       <PlatformSnippet isWindows={isWindows} setIsWindows={setIsWindows}
         unix={`nodeva-identity`}
@@ -506,20 +769,20 @@ function EnrollNodeForm({ onEnrolled }) {
           below before enrolling.
         </p>
       )}
+      {detected && (ram === '0' || cores === '0') && <p role="alert" className="text-xs text-amber-700">Start Docker and run nodeva-identity again to measure the CPU and RAM available for jobs.</p>}
       {noGpuDetected && (
         <p className="text-xs text-amber-700">
-          ⚠ No NVIDIA GPU was detected on this machine (nvidia-smi found
-          nothing -- true for a CPU-only box, and also for a Mac or an AMD
-          card, which nvidia-smi can't see either way). This marketplace
-          currently lists NVIDIA GPUs only, so GPU model and VRAM need a
-          real value greater than 0 to enroll.
+          No supported GPU runtime was detected. You can still list this
+          machine as CPU-only. GPU sharing requires a Linux host
+          with a supported NVIDIA, AMD ROCm, or discrete Intel GPU runtime;
+          Apple Silicon GPU passthrough is not available through Docker.
         </p>
       )}
       <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
-        <LabeledInput label="GPU model" value={gpuModel} onChange={setGpuModel} placeholder="e.g. RTX 4090" required />
-        <LabeledInput label="VRAM (GB)" type="number" min="1" value={vram} onChange={setVram} placeholder="e.g. 24" required />
+        <LabeledInput label="GPU model (optional)" disabled={noGpuDetected} value={gpuModel} onChange={setGpuModel} placeholder="leave blank for CPU-only" />
+        <LabeledInput label="VRAM (GB, optional)" disabled={noGpuDetected} type="number" step="any" min={1 / 1024} value={vram} onChange={setVram} placeholder="e.g. 24" />
         <LabeledInput label="CPU cores" type="number" min="1" value={cores} onChange={setCores} placeholder="e.g. 16" required />
-        <LabeledInput label="RAM (GB)" type="number" min="1" value={ram} onChange={setRam} placeholder="e.g. 32" required />
+        <LabeledInput label="RAM (GB)" type="number" min={1 / 1024} step="any" value={ram} onChange={setRam} placeholder="e.g. 32" required />
       </div>
       <LabeledInput label="Price (₹/hr)" type="number" min="1" step="0.01" value={price} onChange={setPrice} placeholder="e.g. 43" required />
       <div>
@@ -557,8 +820,45 @@ function defaultIsWindows() {
 }
 
 function PlatformSnippet({ unix, windows, isWindows, setIsWindows }) {
+  const command = isWindows ? windows : unix
+  const codeRef = useRef(null)
+  const [copyStatus, setCopyStatus] = useState(null)
+
+  async function copyCommand(event) {
+    const button = event.currentTarget
+    try {
+      if (navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(command)
+      } else {
+        // The Clipboard API may be unavailable when using NODEVA over LAN HTTP.
+        const field = document.createElement('textarea')
+        field.value = command
+        field.readOnly = true
+        field.className = 'fixed top-0 left-0 opacity-0'
+        button.parentElement.append(field)
+        try {
+          field.select()
+          if (!document.execCommand('copy')) throw new Error('Clipboard unavailable')
+        } finally {
+          field.remove()
+          button.focus({ preventScroll: true })
+        }
+      }
+      setCopyStatus({ command, message: 'Copied' })
+    } catch {
+      const selection = window.getSelection()
+      if (selection && codeRef.current) {
+        const range = document.createRange()
+        range.selectNodeContents(codeRef.current)
+        selection.removeAllRanges()
+        selection.addRange(range)
+      }
+      setCopyStatus({ command, message: 'Copy unavailable. Copy the selected command manually.' })
+    }
+  }
+
   return (
-    <div className="grid gap-1">
+    <div className="grid min-w-0 gap-1">
       <div className="flex gap-1 text-xs">
         <button type="button" onClick={() => setIsWindows(false)}
           className={`rounded px-2 py-0.5 ${!isWindows ? 'bg-neutral-800 text-white' : 'bg-neutral-200 text-neutral-600'}`}>
@@ -569,19 +869,27 @@ function PlatformSnippet({ unix, windows, isWindows, setIsWindows }) {
           Windows
         </button>
       </div>
-      <pre className="overflow-x-auto rounded bg-neutral-900 p-2 text-xs text-neutral-100">
-        {isWindows ? windows : unix}
-      </pre>
+      <div className="flex min-w-0 items-center gap-2 rounded bg-neutral-900 px-2 text-neutral-100">
+        <pre className="min-w-0 flex-1 overflow-x-auto py-2 text-xs"><code ref={codeRef}>{command}</code></pre>
+        <button type="button" aria-label="Copy command" title="Copy command" onClick={copyCommand}
+          className="grid size-8 shrink-0 place-items-center rounded hover:bg-neutral-700 focus-visible:outline-emerald-300">
+          <svg aria-hidden="true" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.5" className="size-4">
+            <rect x="6.5" y="6.5" width="10.5" height="10.5" rx="2" />
+            <path d="M4.5 13H4a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h8a1 1 0 0 1 1 1v.5" />
+          </svg>
+        </button>
+      </div>
+      <p role="status" className="text-xs text-[#285d4c]">{copyStatus?.command === command && copyStatus.message}</p>
     </div>
   )
 }
 
-function LabeledInput({ label, value, onChange, type = 'text', placeholder, required, min, step }) {
+function LabeledInput({ label, value, onChange, type = 'text', placeholder, required, min, step, disabled }) {
   return (
     <label className="text-sm">
       <span className="font-medium text-neutral-600">{label}</span>
       <input type={type} value={value} onChange={(e) => onChange(e.target.value)}
-        placeholder={placeholder} required={required} min={min} step={step}
+        disabled={disabled} placeholder={placeholder} required={required} min={min} step={step}
         className="mt-1 w-full rounded border border-neutral-300 px-2 py-1" />
     </label>
   )

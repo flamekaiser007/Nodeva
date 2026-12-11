@@ -17,13 +17,17 @@ export const TYPE = {
   // worker -> backend
   HELLO: 'HELLO',                       // { node_id, public_key_hex }
   CHALLENGE_RESPONSE: 'CHALLENGE_RESPONSE', // { signature_hex }
-  HEARTBEAT: 'HEARTBEAT',               // { gpu: {...} | null, live_reservations }
+  READINESS_ACK: 'READINESS_ACK',       // { request_id, accepted, reason? }
+  HEARTBEAT: 'HEARTBEAT',               // { gpu: {...} | null, job_capacity: { cpu_cores, ram_mb }, live_reservations }
   RECEIPT: 'RECEIPT',                   // { reservation_id, body, signature_hex }
   DENY: 'DENY',                         // { reservation_id, reason }
   COMMITTED: 'COMMITTED',               // { reservation_id }
   COMMIT_FAILED: 'COMMIT_FAILED',       // { reservation_id, reason }
-  JOB_ACCEPTED: 'JOB_ACCEPTED',         // { job_id } -- node started the container
+  JOB_ACCEPTED: 'JOB_ACCEPTED',         // { job_id } -- worker accepted the request
   JOB_REJECTED: 'JOB_REJECTED',         // { job_id, reason } -- e.g. reservation not confirmed locally
+  JOB_CANCEL_ACK: 'JOB_CANCEL_ACK',     // { job_id, accepted, reason? }
+  JOB_STARTED: 'JOB_STARTED',           // { job_id, gpu_attached, gpu_model } -- actual container started
+  JOB_GPU_METRICS: 'JOB_GPU_METRICS',   // { job_id, gpu_peak_memory_mib }
   JOB_RESULT: 'JOB_RESULT',             // { job_id, status, exit_code, stdout, stderr, duration_seconds } -- unsolicited, sent whenever the job finishes
   RESERVATION_STATUS: 'RESERVATION_STATUS', // { reservation_id, status } -- status is one of the node's own local vocabulary (held/confirmed/running/completed/released), or null if the node has never heard of this reservation_id
   RELEASE_ACK: 'RELEASE_ACK',           // { reservation_id } -- the node has released its local hold, regardless of what it was
@@ -42,7 +46,9 @@ export const TYPE = {
   REJECT: 'REJECT',                     // { reason }
   RESERVE_REQUEST: 'RESERVE_REQUEST',   // { reservation_id, starts_at, ends_at, price_paise_hr }
   RESERVE_COMMIT: 'RESERVE_COMMIT',     // { reservation_id }
+  READINESS_TEST: 'READINESS_TEST',     // { request_id }
   JOB_SUBMIT: 'JOB_SUBMIT',             // { job_id, reservation_id, image, command, env, gpu }
+  JOB_CANCEL: 'JOB_CANCEL',             // { job_id }
   // The reconciliation query this protocol was missing (see
   // docs/reservation-protocol.md's failure matrix, row 5): after a
   // RESERVE_COMMIT ack goes missing, the platform marks the reservation

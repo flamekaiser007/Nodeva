@@ -9,7 +9,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import nodemailer from 'nodemailer';
 import {
-  SmtpEmailSender, ConsoleEmailSender, createEmailSenderFromEnv, resetPasswordEmailBody,
+  SmtpEmailSender, createEmailSenderFromEnv, resetPasswordEmailBody,
 } from '../src/auth/email.js';
 
 let etherealAvailable = false;
@@ -51,24 +51,9 @@ test('a real email sent via SmtpEmailSender is genuinely delivered and readable'
   if (raw) assert.ok(raw.includes('abc123'), 'the actual token must survive real SMTP delivery');
 });
 
-test('ConsoleEmailSender never touches the network and logs what it would have sent', async () => {
-  const sender = new ConsoleEmailSender();
-  const originalWarn = console.warn;
-  const logs = [];
-  console.warn = (...args) => logs.push(args.join(' '));
-  try {
-    const info = await sender.send({ to: 'x@y.com', subject: 'Reset', text: 'link: https://x/reset?token=t1' });
-    assert.equal(info.messageId, 'console-only');
-    assert.ok(logs.some((l) => l.includes('x@y.com') && l.includes('token=t1')));
-  } finally {
-    console.warn = originalWarn;
-  }
-});
-
-test('createEmailSenderFromEnv falls back to console without full SMTP config', () => {
-  assert.ok(createEmailSenderFromEnv({}) instanceof ConsoleEmailSender);
-  assert.ok(createEmailSenderFromEnv({ SMTP_HOST: 'smtp.example.com' }) instanceof ConsoleEmailSender,
-    'partial config must not produce a half-broken real sender');
+test('email delivery is disabled without full SMTP configuration', () => {
+  assert.equal(createEmailSenderFromEnv({}), null);
+  assert.equal(createEmailSenderFromEnv({ SMTP_HOST: 'smtp.example.com' }), null);
 });
 
 test('createEmailSenderFromEnv builds a real sender once all four vars are present', () => {

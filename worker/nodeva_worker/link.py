@@ -9,15 +9,20 @@ heartbeats, which would make an online node look dead.
 import asyncio
 import json
 import logging
+import threading
 import time
 
 import websockets
 
 from .canonical import encode
-from .executor import JobSpec, run_job, DockerUnavailable, docker_capacity
+from .gpu_metrics import nvidia_job_memory_mib
+from .executor import (
+    JobSpec, run_job, DockerUnavailable, docker_capacity,
+    cancel_container, docker_daemon_available,
+)
 from .hardware import (
-    detect_gpus, offerable_vram_mb, offerable_memory_mb, detect_cpu_cores,
-    detect_ram_mb, NoGpu,
+    detect_gpus, offerable_vram_mb, detect_cpu_cores,
+    detect_ram_mb, job_capacity, NoGpu,
 )
 from .reservations import ReservationStore, SlotUnavailable, CONFIRMED, RUNNING
 from .peer import PeerServer, PeerDirectory
@@ -40,75 +45,6 @@ class NodeRejected(Exception):
     """
 
 
-def _resource_limits(msg: dict) -> dict:
-    """The container's memory/CPU ceiling for one job.
-
-    The platform sends what the buyer actually reserved -- this node's own
-    advertised ram_mb/cpu_cores, the numbers search filtered on and the
-    booking was priced from. Before this existed, every job on every node
-    ran at JobSpec's 2048MB/2.0-core defaults no matter what was advertised
-    or paid for, which made those listing fields decorative.
-
-    Both are clamped to what this machine can actually deliver, against TWO
-    separate ceilings, because they fail in different ways:
-
-    - The HOST's own RAM, because the advertised figure is total physical
-      memory: honouring it literally would leave nothing for the provider's
-      OS, the Docker daemon, or this worker process.
-    - What the DOCKER DAEMON offers, which is not the same number. On Docker
-      Desktop containers run inside a Linux VM with its own, usually
-      smaller, allocation, so an 8-core/8GB Mac can present a 4-core/2GB
-      daemon. `docker run --cpus` above the daemon's NCPU is a hard error
-      (exit 125), not a best-effort request, so a node clamped only against
-      its host specs cannot start ANY container. Both failures were caught
-      live: the CPU one by the e2e suite (a node claiming 16 cores on a
-      4-core runner), the Docker Desktop one on a provider's own machine.
-
-    A clamp is logged rather than hidden -- it means this node advertises
-    more than it can really deliver, which is the provider's listing to
-    correct.
-
-    Falls back to JobSpec's defaults when the platform sends nothing, so a
-    worker stays compatible with a backend that predates this field.
-    """
-    limits = {}
-    docker_cpus, docker_mem_mb = docker_capacity()
-
-    requested_mb = msg.get("memory_mb")
-    if requested_mb:
-        host_mb = detect_ram_mb()
-        # Whichever ceiling is lower actually binds; an unknown one is not a
-        # ceiling at all rather than a zero.
-        ceilings = [c for c in (offerable_memory_mb(host_mb) if host_mb else None,
-                                docker_mem_mb) if c]
-        safe_mb = min(ceilings) if ceilings else None
-        if safe_mb and requested_mb > safe_mb:
-            log.warning(
-                "job asked for %dMB but only %dMB is actually available here "
-                "(host total %s, docker daemon %s) -- capping. This node's "
-                "advertised ram_mb is too high.",
-                requested_mb, safe_mb, host_mb, docker_mem_mb)
-            requested_mb = safe_mb
-        if requested_mb > 0:
-            limits["memory_mb"] = requested_mb
-
-    requested_cpus = msg.get("cpus")
-    if requested_cpus:
-        requested_cpus = float(requested_cpus)
-        ceilings = [c for c in (detect_cpu_cores(), docker_cpus) if c]
-        safe_cpus = min(ceilings) if ceilings else None
-        if safe_cpus and requested_cpus > safe_cpus:
-            log.warning(
-                "job asked for %s CPUs but only %d are actually available here "
-                "(host %s, docker daemon %s) -- capping. This node's advertised "
-                "cpu_cores is too high.",
-                requested_cpus, safe_cpus, detect_cpu_cores(), docker_cpus)
-            requested_cpus = float(safe_cpus)
-        limits["cpus"] = requested_cpus
-
-    return limits
-
-
 class WorkerLink:
     def __init__(self, *, url: str, node_id: str, identity, store: ReservationStore,
                  price_paise_hr: int, peer_port: int | None = None):
@@ -128,6 +64,12 @@ class WorkerLink:
             if peer_port is not None else None
         self._peer_server_bound_port: int | None = None
         self._stop = asyncio.Event()
+        self._jobs_lock = threading.Lock()
+        self._jobs = {}
+        self._unsent_results = {}
+        self._socket = None
+        self._readiness_task = None
+        self._readiness_result = None
 
     def stop(self):
         self._stop.set()
@@ -162,10 +104,18 @@ class WorkerLink:
 
     async def _session(self, ws):
         await self._authenticate(ws)
-        async with asyncio.TaskGroup() as tg:
-            tg.create_task(self._heartbeat_loop(ws))
-            tg.create_task(self._message_loop(ws))
-            tg.create_task(self._stop_waiter(ws))
+        self._socket = ws
+        try:
+            async with asyncio.TaskGroup() as tg:
+                heartbeat = tg.create_task(self._heartbeat_loop(ws))
+                stop = tg.create_task(self._stop_waiter(ws))
+                try:
+                    await self._message_loop(ws)
+                finally:
+                    heartbeat.cancel()
+                    stop.cancel()
+        finally:
+            self._socket = None
 
     async def _stop_waiter(self, ws):
         await self._stop.wait()
@@ -188,7 +138,13 @@ class WorkerLink:
         await ws.send(json.dumps({"type": "CHALLENGE_RESPONSE", "signature_hex": sig.hex()}))
         reply = json.loads(await ws.recv())
         if reply["type"] != "WELCOME":
-            raise RuntimeError(f"auth rejected: {reply.get('reason', reply['type'])}")
+            if reply.get("reason") == "bad signature":
+                raise NodeRejected(
+                    f"Node {self.node_id} rejected public key {self.identity.public_key_raw().hex()}. "
+                    "Compare it with Share Compute → My Machines and start the worker with "
+                    "--identity-path pointing to the key used for that listing."
+                )
+            raise NodeRejected(f"auth rejected: {reply.get('reason', reply['type'])}")
         log.info("authenticated as %s", self.node_id)
 
         if self._peer_server_bound_port is not None:
@@ -198,7 +154,7 @@ class WorkerLink:
             # port we listen on ourselves hasn't changed.
             await ws.send(json.dumps({"type": "PEER_ADDR", "peer_port": self._peer_server_bound_port}))
 
-    def _build_heartbeat(self):
+    def _build_heartbeat(self, daemon=None, docker_reachable=None):
         """Pulled out of the send/sleep loop below so it's directly
         testable -- a `while True` body has no way to assert against a
         single message without either mocking asyncio.sleep or letting a
@@ -213,6 +169,8 @@ class WorkerLink:
             g = gpus[0]
             gpu = {
                 "model": g.model,
+                "vendor": g.vendor,
+                "runtime": g.runtime,
                 "vram_total_mb": g.vram_total_mb,
                 "vram_free_mb": offerable_vram_mb(g),
                 "utilization_pct": g.utilization_pct,
@@ -220,10 +178,18 @@ class WorkerLink:
             }
         except NoGpu:
             pass  # CPU-only node; heartbeat still proves liveness
+        except (OSError, ValueError) as e:
+            # A broken or inaccessible GPU driver must not hide otherwise
+            # usable CPU capacity or interrupt this node's heartbeat.
+            log.warning("GPU detection failed; reporting CPU capacity only: %s", e)
+        host_cpus, host_mb = detect_cpu_cores(), detect_ram_mb()
         return {
+            "job_capacity": job_capacity(host_cpus, host_mb, daemon if daemon is not None else docker_capacity()),
             "type": "HEARTBEAT", "gpu": gpu,
-            "cpu_cores": detect_cpu_cores(),
-            "ram_mb": detect_ram_mb(),
+            "docker_reachable": docker_reachable,
+            "readiness_test": self._readiness_result,
+            "cpu_cores": host_cpus,
+            "ram_mb": host_mb,
             "live_reservations": self.store.live_count(),
         }
 
@@ -240,7 +206,11 @@ class WorkerLink:
         # ends this task the same quiet way.
         while True:
             try:
-                await ws.send(json.dumps(self._build_heartbeat()))
+                daemon = await asyncio.to_thread(docker_capacity)
+                reachable = all(daemon) or await asyncio.to_thread(docker_daemon_available)
+                await ws.send(json.dumps(self._build_heartbeat(daemon, reachable)))
+                for job_id in list(self._unsent_results):
+                    await self._send_job_result(ws, job_id)
             except websockets.ConnectionClosed:
                 return
             await asyncio.sleep(HEARTBEAT_INTERVAL_S)
@@ -251,7 +221,9 @@ class WorkerLink:
             handler = {
                 "RESERVE_REQUEST": self._on_reserve_request,
                 "RESERVE_COMMIT": self._on_reserve_commit,
+                "READINESS_TEST": self._on_readiness_test,
                 "JOB_SUBMIT": self._on_job_submit,
+                "JOB_CANCEL": self._on_job_cancel,
                 "RESERVATION_STATUS_QUERY": self._on_status_query,
                 "RESERVE_RELEASE": self._on_release,
                 "PEER_INFO": self._on_peer_info,
@@ -261,8 +233,47 @@ class WorkerLink:
                 continue
             await handler(ws, msg)
 
+    async def _on_readiness_test(self, ws, msg):
+        request_id = msg["request_id"]
+        running = self._readiness_task is not None and not self._readiness_task.done()
+        reply = {"type": "READINESS_ACK", "request_id": request_id}
+        if running or self._jobs or self.store.has_booking_within(120_000):
+            await ws.send(json.dumps({**reply, "accepted": False, "reason": "machine_busy"}))
+            return
+
+        self._readiness_result = {"request_id": request_id, "status": "running"}
+        self._readiness_task = asyncio.create_task(self._run_readiness_test(request_id))
+        await ws.send(json.dumps({**reply, "accepted": True}))
+
+    async def _run_readiness_test(self, request_id):
+        try:
+            daemon = await asyncio.to_thread(docker_capacity)
+            capacity = job_capacity(detect_cpu_cores(), detect_ram_mb(), daemon)
+            if capacity["ram_mb"] < 32 or capacity["cpu_cores"] < 1:
+                outcome = {"status": "failed", "reason": "docker_capacity_unavailable"}
+            else:
+                spec = JobSpec(
+                    image="alpine:3.20", command=["sh", "-c", "echo ready > /workspace/check && grep -qx ready /workspace/check"],
+                    timeout_seconds=5, memory_mb=32, cpus=0.25, pull=False,
+                )
+                result = await asyncio.to_thread(run_job, spec)
+                if result.status == "succeeded":
+                    outcome = {"status": "passed"}
+                else:
+                    reason = "test_image_missing" if "No such image" in result.stderr else "container_test_failed"
+                    outcome = {"status": "failed", "reason": reason}
+        except Exception:
+            log.exception("readiness container test failed")
+            outcome = {"status": "failed", "reason": "container_test_failed"}
+        self._readiness_result = {"request_id": request_id, **outcome, "finished_at": int(time.time() * 1000)}
+
     async def _on_reserve_request(self, ws, msg):
         rid = msg["reservation_id"]
+        if (self._readiness_task is not None and not self._readiness_task.done()
+                and msg["starts_at"] < time.time() * 1000 + 120_000):
+            await ws.send(json.dumps({"type": "DENY", "reservation_id": rid,
+                                      "reason": "readiness_test_running"}))
+            return
         try:
             body = self.store.try_lock(
                 rid, msg["starts_at"], msg["ends_at"], self.price_paise_hr)
@@ -356,15 +367,66 @@ class WorkerLink:
             log.warning("rejected job %s: outside reservation %s time window", job_id, rid)
             return
 
+        daemon = await asyncio.to_thread(docker_capacity)
+        capacity = job_capacity(detect_cpu_cores(), detect_ram_mb(), daemon)
+        if not all(capacity.values()):
+            reason = "docker_unavailable_on_worker" if None in daemon else "worker_capacity_unavailable"
+            await ws.send(json.dumps({"type": "JOB_REJECTED", "job_id": job_id, "reason": reason}))
+            return
+        if ((msg.get("memory_mb") or 0) > capacity["ram_mb"] or
+                (msg.get("cpus") or 0) > capacity["cpu_cores"]):
+            await ws.send(json.dumps({"type": "JOB_REJECTED", "job_id": job_id,
+                                      "reason": "worker_capacity_changed"}))
+            return
+        limits = {"memory_mb": min(msg.get("memory_mb") or JobSpec.memory_mb, capacity["ram_mb"]),
+                  "cpus": min(msg.get("cpus") or JobSpec.cpus, capacity["cpu_cores"])}
+
+        gpu_devices = msg.get("gpu") or []
+        if gpu_devices:
+            try:
+                detected_gpus = await asyncio.to_thread(detect_gpus)
+            except (NoGpu, OSError, ValueError):
+                await ws.send(json.dumps({
+                    "type": "JOB_REJECTED", "job_id": job_id,
+                    "reason": "gpu_unavailable_on_worker",
+                }))
+                return
+            msg["_gpu_model"] = detected_gpus[0].model
+            msg["_gpu_runtime"] = detected_gpus[0].runtime
+
+        with self._jobs_lock:
+            self._jobs[job_id] = {"cancel_event": threading.Event(), "container_id": None}
         await ws.send(json.dumps({"type": "JOB_ACCEPTED", "job_id": job_id}))
         log.info("accepted job %s for reservation %s", job_id, rid)
 
         # Run in a worker thread: run_job() blocks on real wall-clock time
         # waiting for the container, potentially for hours, and must not
         # stall the heartbeat loop on this same event loop.
-        asyncio.create_task(self._run_and_report(ws, job_id, msg))
+        asyncio.create_task(self._run_and_report(ws, job_id, msg, limits))
 
-    async def _run_and_report(self, ws, job_id, msg):
+    async def _on_job_cancel(self, ws, msg):
+        job_id = msg["job_id"]
+        with self._jobs_lock:
+            state = self._jobs.get(job_id)
+            if state is not None:
+                state["cancel_event"].set()
+                container_id = state["container_id"]
+            else:
+                container_id = None
+        if state is None:
+            await ws.send(json.dumps({
+                "type": "JOB_CANCEL_ACK", "job_id": job_id,
+                "accepted": False, "reason": "job_not_running",
+            }))
+            return
+        if container_id:
+            try:
+                await asyncio.to_thread(cancel_container, container_id)
+            except Exception:
+                log.exception("could not immediately stop container for job %s", job_id)
+        await ws.send(json.dumps({"type": "JOB_CANCEL_ACK", "job_id": job_id, "accepted": True}))
+
+    async def _run_and_report(self, ws, job_id, msg, limits):
         window = self.store.window_of(msg["reservation_id"])
         if window is None:
             payload = {
@@ -374,6 +436,8 @@ class WorkerLink:
                 "duration_seconds": 0,
             }
             await ws.send(json.dumps(payload))
+            with self._jobs_lock:
+                self._jobs.pop(job_id, None)
             return
         spec = JobSpec(
             image=msg["image"],
@@ -382,10 +446,63 @@ class WorkerLink:
             deadline_epoch_ms=window[1],
             env=msg.get("env") or {},
             gpu_device_ids=msg.get("gpu") or [],
-            **_resource_limits(msg),
+            gpu_runtime=msg.get("_gpu_runtime"),
+            **limits,
         )
+        loop = asyncio.get_running_loop()
+        finished = asyncio.Event()
+        gpu_attached = False
+        peak = None
+        sampler = None
+
+        async def report(message):
+            try:
+                await (self._socket or ws).send(json.dumps(message))
+            except websockets.ConnectionClosed:
+                pass
+
+        async def observe_container(container_id):
+            nonlocal peak
+            await report({"type": "JOB_STARTED", "job_id": job_id,
+                          "gpu_attached": True, "gpu_model": msg.get("_gpu_model")})
+            if spec.gpu_runtime != "nvidia":
+                return
+            while not finished.is_set():
+                memory = await asyncio.to_thread(nvidia_job_memory_mib, container_id)
+                if memory is not None and (peak is None or memory > peak):
+                    peak = memory
+                    await report({"type": "JOB_GPU_METRICS", "job_id": job_id,
+                                  "gpu_peak_memory_mib": peak})
+                try:
+                    await asyncio.wait_for(finished.wait(), timeout=1)
+                except TimeoutError:
+                    continue
+
+        def start_observing(container_id):
+            nonlocal sampler
+            sampler = asyncio.create_task(observe_container(container_id))
+
+        def track_container(container_id):
+            nonlocal gpu_attached
+            with self._jobs_lock:
+                state = self._jobs.get(job_id)
+                if state is not None:
+                    state["container_id"] = container_id
+                    should_cancel = state["cancel_event"].is_set()
+                else:
+                    should_cancel = False
+            if spec.gpu_device_ids:
+                gpu_attached = True
+                loop.call_soon_threadsafe(start_observing, container_id)
+            if should_cancel:
+                cancel_container(container_id)
+
+        with self._jobs_lock:
+            state = self._jobs.get(job_id)
+            cancel_event = state["cancel_event"] if state else threading.Event()
+
         try:
-            result = await asyncio.to_thread(run_job, spec)
+            result = await asyncio.to_thread(run_job, spec, track_container, cancel_event)
             payload = {
                 "type": "JOB_RESULT", "job_id": job_id,
                 "status": result.status, "exit_code": result.exit_code,
@@ -398,12 +515,26 @@ class WorkerLink:
                 "status": "error", "exit_code": None,
                 "stdout": "", "stderr": str(e), "duration_seconds": 0,
             }
+        finally:
+            finished.set()
+            if sampler is not None:
+                await sampler
+        if gpu_attached:
+            payload.update(gpu_attached=True, gpu_model=msg.get("_gpu_model"),
+                           gpu_peak_memory_mib=peak)
+        self._unsent_results[job_id] = payload
+        if payload["status"] != "succeeded":
+            self.store.release(msg["reservation_id"])
+        with self._jobs_lock:
+            self._jobs.pop(job_id, None)
         try:
-            await ws.send(json.dumps(payload))
-        except Exception:
-            # Connection dropped mid-job. The platform's own reconciliation
-            # (heartbeat/offline detection) is what recovers from this, not
-            # a retry here -- by the time we could retry, a fresh connection
-            # would need re-authentication anyway.
-            log.exception("failed to report result for job %s; connection likely dropped", job_id)
+            await self._send_job_result(self._socket or ws, job_id)
+        except websockets.ConnectionClosed:
+            log.info("will report job %s after reconnect", job_id)
         log.info("job %s finished: %s", job_id, payload["status"])
+
+    async def _send_job_result(self, ws, job_id):
+        payload = self._unsent_results.get(job_id)
+        if payload is not None:
+            await ws.send(json.dumps(payload))
+            self._unsent_results.pop(job_id, None)

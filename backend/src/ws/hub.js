@@ -38,7 +38,7 @@ export class Hub {
    * @param {(nodeId: string, online: boolean) => void} [deps.onPresence]
    */
   constructor({
-    lookupPublicKey, onHeartbeat, onPresence, onJobResult,
+    lookupPublicKey, onHeartbeat, onPresence, onJobResult, onJobStarted, onJobGpuMetrics,
     authTimeoutMs = AUTH_TIMEOUT_MS,
     reserveTimeoutMs = RESERVE_TIMEOUT_MS,
     commitTimeoutMs = COMMIT_TIMEOUT_MS,
@@ -53,6 +53,8 @@ export class Hub {
     // request with a bounded timeout -- a job can run for hours. It is
     // routed to a standing callback instead of through `_pending`.
     this._onJobResult = onJobResult ?? (() => {});
+    this._onJobGpuMetrics = onJobGpuMetrics ?? (() => {});
+    this._onJobStarted = onJobStarted ?? (() => {});
     this._authTimeoutMs = authTimeoutMs;
     this._reserveTimeoutMs = reserveTimeoutMs;
     this._commitTimeoutMs = commitTimeoutMs;
@@ -63,6 +65,8 @@ export class Hub {
     // for the same node_id replaces the first (the old one is presumed dead
     // or a stale reconnect race, and we trust the newest proof of possession).
     this._nodes = new Map();
+    this._pendingConnections = new Set();
+    this._pendingConnectionsByAddress = new Map();
     // reservation_id -> pending { resolve, reject, timer }, regardless of
     // which node it was sent to — reservation ids are UUIDs, globally unique.
     this._pending = new Map();
@@ -70,6 +74,11 @@ export class Hub {
 
   isOnline(nodeId) {
     return this._nodes.has(nodeId);
+  }
+
+  canAcceptConnection(remoteAddress) {
+    return this._pendingConnections.size < 256
+      && (this._pendingConnectionsByAddress.get(remoteAddress) ?? 0) < 32;
   }
 
   /** Wire a freshly-accepted socket into the hub. Handles its whole lifecycle.
@@ -81,6 +90,8 @@ export class Hub {
       nodeId: null, publicKey: null, missedBeats: 0, authTimer: null,
       remoteAddress, peerPort: null,
     };
+    this._pendingConnections.add(state);
+    this._pendingConnectionsByAddress.set(remoteAddress, (this._pendingConnectionsByAddress.get(remoteAddress) ?? 0) + 1);
 
     state.authTimer = setTimeout(() => {
       this._safeClose(socket, 4001, 'auth timeout');
@@ -122,11 +133,17 @@ export class Hub {
       case TYPE.COMMIT_FAILED:
       case TYPE.JOB_ACCEPTED:
       case TYPE.JOB_REJECTED:
+      case TYPE.READINESS_ACK:
+      case TYPE.JOB_CANCEL_ACK:
       case TYPE.RESERVATION_STATUS:
       case TYPE.RELEASE_ACK:
-        return this._resolvePending(msg);
+        return this._resolvePending(msg, socket);
       case TYPE.JOB_RESULT:
         return this._onJobResult(state.nodeId, msg);
+      case TYPE.JOB_GPU_METRICS:
+        return this._onJobGpuMetrics(state.nodeId, msg);
+      case TYPE.JOB_STARTED:
+        return this._onJobStarted(state.nodeId, msg);
       default:
         return this._send(socket, { type: TYPE.ERROR, message: `unexpected type ${msg.type}` });
     }
@@ -160,6 +177,7 @@ export class Hub {
         return this._safeClose(socket, 4003, 'auth failed');
       }
       clearTimeout(state.authTimer);
+      this._releasePendingConnection(state);
       state.nodeId = state._pendingNodeId;
       state.publicKey = state._pendingPublicKey;
       state.socket = socket;
@@ -179,16 +197,25 @@ export class Hub {
 
   _onClose(state) {
     if (state.authTimer) clearTimeout(state.authTimer);
+    this._releasePendingConnection(state);
     if (state.nodeId && this._nodes.get(state.nodeId) === state) {
       this._nodes.delete(state.nodeId);
       this._onPresence(state.nodeId, false);
     }
   }
 
-  _resolvePending(msg) {
-    const key = msg.reservation_id ?? msg.job_id;
+  _releasePendingConnection(state) {
+    if (!this._pendingConnections.delete(state)) return;
+    const remaining = this._pendingConnectionsByAddress.get(state.remoteAddress) - 1;
+    if (remaining) this._pendingConnectionsByAddress.set(state.remoteAddress, remaining);
+    else this._pendingConnectionsByAddress.delete(state.remoteAddress);
+  }
+
+  _resolvePending(msg, socket) {
+    const key = msg.type === TYPE.JOB_CANCEL_ACK
+      ? `cancel:${msg.job_id}` : msg.reservation_id ?? msg.job_id ?? msg.request_id;
     const p = this._pending.get(key);
-    if (!p) return; // late/duplicate reply after we already timed out or resolved
+    if (!p || p.socket !== socket) return; // late/duplicate reply after we already timed out or resolved
     clearTimeout(p.timer);
     this._pending.delete(key);
     p.resolve(msg);
@@ -210,9 +237,9 @@ export class Hub {
     });
   }
 
-  /** Submit a job for a confirmed reservation. Resolves once the node
-   * acknowledges (container started or rejected) -- NOT when the job
-   * finishes. The eventual outcome arrives later via onJobResult. */
+  /** Submit a job for a confirmed reservation. Resolves once the worker
+   * accepts or rejects the request, not when Docker starts or the job
+   * finishes. JOB_STARTED supplies the actual runtime attachment status. */
   submitJob(nodeId, { jobId, reservationId, image, command, env, gpu, memoryMb, cpus }) {
     const conn = this._nodes.get(nodeId);
     if (!conn) return Promise.reject(new NodeOffline(nodeId));
@@ -228,6 +255,37 @@ export class Hub {
       if (msg.type === TYPE.JOB_REJECTED) throw new NodeRefused(msg.reason);
       return msg; // JOB_ACCEPTED
     });
+  }
+
+  requestReadinessTest(nodeId) {
+    const conn = this._nodes.get(nodeId);
+    if (!conn) return Promise.reject(new NodeOffline(nodeId));
+    const requestId = crypto.randomUUID();
+    return this._sendAwait(conn.socket, requestId, 3000, {
+      type: TYPE.READINESS_TEST, request_id: requestId,
+    }).then((msg) => {
+      if (!msg.accepted) throw new NodeRefused(msg.reason);
+      return { request_id: requestId };
+    });
+  }
+
+  /** Ask the worker to stop a running container. The acknowledgement confirms
+   * the cancel request was accepted; the final JOB_RESULT remains authoritative. */
+  cancelJob(nodeId, jobId) {
+    const conn = this._nodes.get(nodeId);
+    if (!conn) return Promise.reject(new NodeOffline(nodeId));
+    const key = `cancel:${jobId}`;
+    const pending = this._pending.get(key);
+    if (pending) return pending.promise;
+    const promise = this._sendAwait(conn.socket, key, this._jobAckTimeoutMs, {
+      type: TYPE.JOB_CANCEL, job_id: jobId,
+    }).then((msg) => {
+      if (!msg.accepted) throw new NodeRefused(msg.reason ?? 'job_not_running');
+      return msg;
+    });
+    const request = this._pending.get(key);
+    if (request) request.promise = promise;
+    return promise;
   }
 
   /** Tell a node its hold is paid for and permanent. */
@@ -307,7 +365,7 @@ export class Hub {
         this._pending.delete(correlationId);
         reject(new NodeTimeout(`no response for ${correlationId} within ${timeoutMs}ms`));
       }, timeoutMs);
-      this._pending.set(correlationId, { resolve, reject, timer });
+      this._pending.set(correlationId, { resolve, reject, timer, socket });
       this._send(socket, payload);
     });
   }

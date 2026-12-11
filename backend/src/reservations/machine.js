@@ -35,7 +35,7 @@ const EDGES = {
   [S.PENDING]:   [S.HELD, S.EXPIRED, S.CANCELLED],
   [S.HELD]:      [S.CONFIRMED, S.EXPIRED, S.CANCELLED],
   [S.CONFIRMED]: [S.RUNNING, S.CANCELLED, S.FAILED_PROVIDER],
-  [S.RUNNING]:   [S.COMPLETED, S.FAILED_PROVIDER, S.FAILED_USER, S.DISPUTED],
+  [S.RUNNING]:   [S.CANCELLED, S.COMPLETED, S.FAILED_PROVIDER, S.FAILED_USER, S.DISPUTED],
   [S.COMPLETED]: [],
   [S.CANCELLED]: [],
   [S.EXPIRED]: [],
@@ -71,7 +71,10 @@ export const SETTLEMENT = {
   [S.FAILED_USER]:     'settle_metered', // bill compute actually consumed
   [S.FAILED_PROVIDER]: 'refund_full',
   [S.EXPIRED]:         'refund_full',    // never charged; release authorization
-  [S.CANCELLED]:       'refund_per_policy',
+  // A reservation cancelled before work starts has zero metered seconds and
+  // is fully refunded. If the renter stops a running job, bill only the time
+  // already consumed and refund the unused remainder.
+  [S.CANCELLED]:       'settle_metered',
   // A disputed result is refunded in full on the same reasoning as
   // failed_provider: the user did not get a workload they can trust, and
   // with only two samples we cannot bill them for a result that might be

@@ -1,5 +1,6 @@
 import { test, expect, vi } from 'vitest'
 import { render, screen, fireEvent, waitFor } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
 import ProviderDashboard from './ProviderDashboard'
 
 vi.mock('../api', () => ({
@@ -40,8 +41,8 @@ test('the enroll form starts empty, not pre-filled with plausible example values
 
   fireEvent.click(await screen.findByRole('button', { name: /enroll a node/i }))
 
-  expect(screen.getByLabelText('GPU model')).toHaveValue('')
-  expect(screen.getByLabelText('VRAM (GB)')).toHaveValue(null) // number input, empty
+  expect(screen.getByLabelText(/GPU model/)).toHaveValue('')
+  expect(screen.getByLabelText(/VRAM/)).toHaveValue(null) // number input, empty
   expect(screen.getByLabelText('CPU cores')).toHaveValue(null)
   expect(screen.getByLabelText('RAM (GB)')).toHaveValue(null)
   expect(screen.getByLabelText('Price (₹/hr)')).toHaveValue(null)
@@ -70,8 +71,8 @@ test('a fully filled-in form submits the exact typed values, correctly converted
   fireEvent.click(await screen.findByRole('button', { name: /enroll a node/i }))
 
   fireEvent.change(screen.getByPlaceholderText("paste the command's output here"), { target: { value: 'b'.repeat(64) } })
-  fireEvent.change(screen.getByLabelText('GPU model'), { target: { value: 'RTX 3080' } })
-  fireEvent.change(screen.getByLabelText('VRAM (GB)'), { target: { value: '10' } })
+  fireEvent.change(screen.getByLabelText(/GPU model/), { target: { value: 'RTX 3080' } })
+  fireEvent.change(screen.getByLabelText(/VRAM/), { target: { value: '10' } })
   fireEvent.change(screen.getByLabelText('CPU cores'), { target: { value: '8' } })
   fireEvent.change(screen.getByLabelText('RAM (GB)'), { target: { value: '16' } })
   fireEvent.change(screen.getByLabelText('Price (₹/hr)'), { target: { value: '25.5' } })
@@ -104,8 +105,8 @@ test('enrolling a node also sets its availability window with the SAME node_id e
   fireEvent.click(await screen.findByRole('button', { name: /enroll a node/i }))
 
   fireEvent.change(screen.getByPlaceholderText("paste the command's output here"), { target: { value: 'f'.repeat(64) } })
-  fireEvent.change(screen.getByLabelText('GPU model'), { target: { value: 'RTX 3080' } })
-  fireEvent.change(screen.getByLabelText('VRAM (GB)'), { target: { value: '10' } })
+  fireEvent.change(screen.getByLabelText(/GPU model/), { target: { value: 'RTX 3080' } })
+  fireEvent.change(screen.getByLabelText(/VRAM/), { target: { value: '10' } })
   fireEvent.change(screen.getByLabelText('CPU cores'), { target: { value: '8' } })
   fireEvent.change(screen.getByLabelText('RAM (GB)'), { target: { value: '16' } })
   fireEvent.change(screen.getByLabelText('Price (₹/hr)'), { target: { value: '25' } })
@@ -139,8 +140,8 @@ test('enrollment succeeds even if setting availability afterward fails -- the no
   fireEvent.click(await screen.findByRole('button', { name: /enroll a node/i }))
 
   fireEvent.change(screen.getByPlaceholderText("paste the command's output here"), { target: { value: 'g'.repeat(64) } })
-  fireEvent.change(screen.getByLabelText('GPU model'), { target: { value: 'RTX 3080' } })
-  fireEvent.change(screen.getByLabelText('VRAM (GB)'), { target: { value: '10' } })
+  fireEvent.change(screen.getByLabelText(/GPU model/), { target: { value: 'RTX 3080' } })
+  fireEvent.change(screen.getByLabelText(/VRAM/), { target: { value: '10' } })
   fireEvent.change(screen.getByLabelText('CPU cores'), { target: { value: '8' } })
   fireEvent.change(screen.getByLabelText('RAM (GB)'), { target: { value: '16' } })
   fireEvent.change(screen.getByLabelText('Price (₹/hr)'), { target: { value: '25' } })
@@ -177,14 +178,14 @@ test('pasting the JSON blob from the CLI snippet auto-fills the detected fields'
   // The field itself collapses down to just the extracted public key --
   // that's what actually gets submitted, not the raw JSON text.
   expect(screen.getByPlaceholderText("paste the command's output here")).toHaveValue('c'.repeat(64))
-  expect(screen.getByLabelText('GPU model')).toHaveValue('NVIDIA GeForce RTX 4090')
-  expect(screen.getByLabelText('VRAM (GB)')).toHaveValue(24)
+  expect(screen.getByLabelText(/GPU model/)).toHaveValue('NVIDIA GeForce RTX 4090')
+  expect(screen.getByLabelText(/VRAM/)).toHaveValue(24)
   expect(screen.getByLabelText('CPU cores')).toHaveValue(16)
   expect(screen.getByLabelText('RAM (GB)')).toHaveValue(32)
   expect(screen.getByText(/detected from your machine/i)).toBeInTheDocument()
 })
 
-test('pasting a JSON blob for a CPU-only node (null GPU fields) leaves GPU fields for manual entry', async () => {
+test('pasting a JSON blob for a CPU-only node (null GPU fields) clears and disables GPU fields', async () => {
   api.providerDashboard.mockResolvedValue(dashboardWithNoNodes())
   render(<ProviderDashboard />)
   fireEvent.click(await screen.findByRole('button', { name: /enroll a node/i }))
@@ -196,8 +197,9 @@ test('pasting a JSON blob for a CPU-only node (null GPU fields) leaves GPU field
   })
   fireEvent.change(screen.getByPlaceholderText("paste the command's output here"), { target: { value: blob } })
 
-  expect(screen.getByLabelText('GPU model')).toHaveValue('') // still empty -- nothing to auto-fill, not a fabricated value
-  expect(screen.getByLabelText('VRAM (GB)')).toHaveValue(null)
+  expect(screen.getByLabelText(/GPU model/)).toBeDisabled()
+  expect(screen.getByLabelText(/GPU model/)).toHaveValue('') // still empty -- nothing to auto-fill, not a fabricated value
+  expect(screen.getByLabelText(/VRAM/)).toHaveValue(null)
   expect(screen.getByLabelText('CPU cores')).toHaveValue(8)
   expect(screen.getByLabelText('RAM (GB)')).toHaveValue(16)
 })
@@ -210,7 +212,7 @@ test('pasting a bare hex string (not JSON) still works exactly as before', async
   fireEvent.change(screen.getByPlaceholderText("paste the command's output here"), { target: { value: 'e'.repeat(64) } })
 
   expect(screen.getByPlaceholderText("paste the command's output here")).toHaveValue('e'.repeat(64))
-  expect(screen.getByLabelText('GPU model')).toHaveValue('') // nothing to auto-fill from a bare string
+  expect(screen.getByLabelText(/GPU model/)).toHaveValue('') // nothing to auto-fill from a bare string
   expect(screen.queryByText(/detected from your machine/i)).not.toBeInTheDocument()
 })
 
@@ -239,7 +241,7 @@ test('clicking Remove asks for confirmation, then calls retireNode and refreshes
   render(<ProviderDashboard />)
   expect(await screen.findByText('RTX 4090')).toBeInTheDocument()
 
-  fireEvent.click(screen.getByRole('button', { name: /remove/i }))
+  fireEvent.click(screen.getByRole('button', { name: /retire listing/i }))
 
   expect(window.confirm).toHaveBeenCalledTimes(1)
   await waitFor(() => expect(api.retireNode).toHaveBeenCalledWith('node-1'))
@@ -254,7 +256,7 @@ test('declining the confirmation does not call retireNode', async () => {
   render(<ProviderDashboard />)
   expect(await screen.findByText('RTX 4090')).toBeInTheDocument()
 
-  fireEvent.click(screen.getByRole('button', { name: /remove/i }))
+  fireEvent.click(screen.getByRole('button', { name: /retire listing/i }))
 
   expect(api.retireNode).not.toHaveBeenCalled()
   expect(screen.getByText('RTX 4090')).toBeInTheDocument() // still there
@@ -268,7 +270,7 @@ test('a refused retire (409, e.g. a live reservation) shows the real error, not 
   render(<ProviderDashboard />)
   expect(await screen.findByText('RTX 4090')).toBeInTheDocument()
 
-  fireEvent.click(screen.getByRole('button', { name: /remove/i }))
+  fireEvent.click(screen.getByRole('button', { name: /retire listing/i }))
 
   expect(await screen.findByText(/live reservation/i)).toBeInTheDocument()
   expect(screen.getByText('RTX 4090')).toBeInTheDocument() // the node is still listed -- nothing was removed
@@ -293,7 +295,7 @@ test('pasting a blob with gpu_model: null shows a clear explanation, not a silen
   })
   fireEvent.change(screen.getByPlaceholderText("paste the command's output here"), { target: { value: blob } })
 
-  expect(screen.getByText(/no nvidia gpu was detected/i)).toBeInTheDocument()
+  expect(screen.getByText(/no supported gpu runtime was detected/i)).toBeInTheDocument()
 })
 
 test('the VRAM/CPU/RAM/price fields reject 0 client-side (min=1), so a CPU-only paste cannot be submitted with a fabricated 0', async () => {
@@ -301,9 +303,9 @@ test('the VRAM/CPU/RAM/price fields reject 0 client-side (min=1), so a CPU-only 
   render(<ProviderDashboard />)
   fireEvent.click(await screen.findByRole('button', { name: /enroll a node/i }))
 
-  expect(screen.getByLabelText('VRAM (GB)')).toHaveAttribute('min', '1')
+  expect(screen.getByLabelText(/VRAM/)).toHaveAttribute('min', String(1 / 1024))
   expect(screen.getByLabelText('CPU cores')).toHaveAttribute('min', '1')
-  expect(screen.getByLabelText('RAM (GB)')).toHaveAttribute('min', '1')
+  expect(screen.getByLabelText('RAM (GB)')).toHaveAttribute('min', String(1 / 1024))
   expect(screen.getByLabelText('Price (₹/hr)')).toHaveAttribute('min', '1')
 })
 
@@ -314,7 +316,7 @@ test('a bare hex paste (no JSON) does not show the no-GPU warning -- nothing was
 
   fireEvent.change(screen.getByPlaceholderText("paste the command's output here"), { target: { value: 'a'.repeat(64) } })
 
-  expect(screen.queryByText(/no nvidia gpu was detected/i)).not.toBeInTheDocument()
+  expect(screen.queryByText(/no supported gpu runtime was detected/i)).not.toBeInTheDocument()
 })
 
 // --- surfacing node_id + the run command for an offline node -----------
@@ -329,8 +331,8 @@ test('an offline node shows its node_id and the exact run command', async () => 
   render(<ProviderDashboard />)
 
   expect(await screen.findByText('RTX 4090')).toBeInTheDocument()
-  expect(screen.getByText(/node-1/)).toBeInTheDocument()
-  expect(screen.getByText(/nodeva-worker/)).toBeInTheDocument()
+  expect(screen.getByText(/--node-id node-1/)).toBeInTheDocument()
+  expect(screen.getByText(/^nodeva-worker /)).toBeInTheDocument()
   expect(screen.getByText(/--price-paise-hr 4300/)).toBeInTheDocument()
 })
 
@@ -358,7 +360,7 @@ test('an offline node with a STALE heartbeat from before it disconnected still s
   render(<ProviderDashboard />)
 
   expect(await screen.findByText('RTX 4090')).toBeInTheDocument()
-  expect(screen.getByText(/nodeva-worker/)).toBeInTheDocument()
+  expect(screen.getByText(/^nodeva-worker /)).toBeInTheDocument()
   expect(screen.queryByText(/CPU-only node/)).not.toBeInTheDocument()
 })
 
@@ -376,6 +378,7 @@ test('every node card shows an availability form, and submitting it calls addAva
   render(<ProviderDashboard />)
 
   expect(await screen.findByText('RTX 4090')).toBeInTheDocument()
+  fireEvent.click(screen.getByRole('button', { name: /open availability calendar/i }))
   fireEvent.click(screen.getByRole('button', { name: /add window/i }))
 
   await waitFor(() => expect(api.addAvailability).toHaveBeenCalledTimes(1))
@@ -396,6 +399,7 @@ test('a failed addAvailability call shows the real error, not a silent failure',
   render(<ProviderDashboard />)
 
   expect(await screen.findByText('RTX 4090')).toBeInTheDocument()
+  fireEvent.click(screen.getByRole('button', { name: /open availability calendar/i }))
   fireEvent.click(screen.getByRole('button', { name: /add window/i }))
 
   expect(await screen.findByText(/window_end must be after window_start/i)).toBeInTheDocument()
@@ -444,6 +448,19 @@ test('the install command is spelled for the chosen platform', async () => {
   expect(screen.getByText(/^pip install /)).toBeInTheDocument()
 })
 
+test('the enrollment copy icons copy the full command for the selected platform', async () => {
+  const user = userEvent.setup()
+  api.providerDashboard.mockResolvedValue(dashboardWithNoNodes())
+  render(<ProviderDashboard />)
+  await user.click(await screen.findByRole('button', { name: /enroll a node/i }))
+  await user.click(screen.getAllByRole('button', { name: /^Windows$/ })[0])
+  const [copyInstall, copyIdentity] = screen.getAllByRole('button', { name: 'Copy command' })
+  await user.click(copyInstall)
+  expect(await navigator.clipboard.readText()).toBe(screen.getByText(/^pip install /).textContent)
+  await user.click(copyIdentity)
+  expect(await navigator.clipboard.readText()).toBe('nodeva-identity')
+})
+
 test('the offline run command includes --url, pointing at THIS deployment', async () => {
   // Omitting it silently falls back to the worker's local-dev default, so a
   // provider on a deployed site connects to their own localhost, whose
@@ -458,7 +475,7 @@ test('the offline run command is the installed command, not a path into a checko
   api.providerDashboard.mockResolvedValue(dashboardWithOneNode({ online: false, status: 'enrolling' }))
   render(<ProviderDashboard />)
 
-  expect(await screen.findByText(/nodeva-worker/)).toBeInTheDocument()
+  expect(await screen.findByText(/^nodeva-worker /)).toBeInTheDocument()
   expect(screen.queryByText(/run_worker\.py/)).not.toBeInTheDocument()
   expect(screen.queryByText(/\.venv/)).not.toBeInTheDocument()
 })
@@ -475,4 +492,40 @@ test('one platform choice applies to every snippet in the enroll form', async ()
 
   expect(screen.getByText(/^pip install /)).toBeInTheDocument()
   expect(screen.queryByText(/^pip3 install /)).not.toBeInTheDocument()
+})
+
+test('the calendar shows the reservation end to the minute on its final day', async () => {
+  const today = new Date()
+  const start = new Date(today.getFullYear(), today.getMonth(), today.getDate(), 12, 48).getTime()
+  const end = new Date(today.getFullYear(), today.getMonth(), today.getDate(), 15, 27).getTime()
+  api.providerDashboard.mockResolvedValue(dashboardWithOneNode({
+    bookings: [{ reservation_id: 'short-booking', status: 'confirmed', start, end }],
+  }))
+  render(<ProviderDashboard />)
+
+  fireEvent.click(await screen.findByRole('button', { name: /open availability calendar/i }))
+  expect(screen.getByText('12:48p–3:27p')).toBeInTheDocument()
+  expect(screen.queryByText('All day')).not.toBeInTheDocument()
+})
+
+test('leads with booking readiness and opens the selected machine schedule', async () => {
+  const dashboard = dashboardWithOneNode({
+    heartbeat: { docker_reachable: true },
+    has_open_window: true,
+    rentable: { cpu_cores: 8, ram_mb: 8192, gpu_available: true, gpu_vram_mb: 16384 },
+  })
+  dashboard.nodes.push({
+    ...dashboard.nodes[0], node_id: 'node-2', gpu_model: 'RTX 3080',
+    heartbeat: { docker_reachable: false }, rentable: null, has_open_window: false,
+  })
+  api.providerDashboard.mockResolvedValue(dashboard)
+  render(<ProviderDashboard />)
+
+  expect(await screen.findByText('Bookable')).toBeInTheDocument()
+  expect(screen.getByText('Docker unreachable')).toBeInTheDocument()
+  fireEvent.click(screen.getAllByRole('button', { name: 'Manage availability' })[1])
+  expect(screen.getByRole('combobox', { name: 'Machine' })).toHaveValue('node-2')
+  expect(screen.getByRole('region', { name: 'Availability schedule' })).toHaveFocus()
+  fireEvent.click(screen.getByRole('button', { name: 'Close schedule' }))
+  expect(screen.queryByRole('region', { name: 'Availability schedule' })).toBeNull()
 })

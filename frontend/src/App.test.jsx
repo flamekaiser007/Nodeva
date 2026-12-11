@@ -1,0 +1,212 @@
+import { fireEvent, render, screen, within } from '@testing-library/react'
+import { afterEach, beforeEach, expect, test, vi } from 'vitest'
+import { api } from './api'
+import App from './App'
+
+vi.mock('./api', async (importOriginal) => {
+  const original = await importOriginal()
+  return {
+    ...original,
+    api: {
+      ...original.api,
+      listNodes: vi.fn().mockResolvedValue({ nodes: [] }),
+      login: vi.fn(),
+      session: vi.fn(),
+      getReservation: vi.fn(),
+      myReservations: vi.fn().mockResolvedValue({ reservations: [] }),
+      providerDashboard: vi.fn().mockResolvedValue({
+        nodes: [], disputes: [],
+        reputation: { jobs_total: 0, reliability: null },
+        earnings: { today_paise: 0, week_paise: 0, month_paise: 0, available_paise: 0 },
+      }),
+      search: vi.fn().mockResolvedValue({ results: [], next_slot: null }),
+    },
+  }
+})
+
+beforeEach(() => {
+  vi.clearAllMocks()
+  api.session.mockResolvedValue(null)
+  window.history.replaceState(null, '', '/discover')
+})
+
+afterEach(() => {
+  localStorage.clear()
+  window.history.replaceState(null, '', '/')
+})
+
+test('home introduces NODEVA and Start now links to the marketplace', async () => {
+  window.history.replaceState(null, '', '/')
+  const { rerender } = render(<App />)
+  expect(await screen.findByRole('heading', { name: /Rent compute.*Share spare capacity/i })).toBeInTheDocument()
+  const start = await screen.findByRole('link', { name: 'Start now' })
+  expect(start).toHaveAttribute('href', '/discover')
+  expect(api.listNodes).not.toHaveBeenCalled()
+
+  window.history.pushState(null, '', start.getAttribute('href'))
+  rerender(<App />)
+  expect(await screen.findByRole('heading', { name: /Available machines/ })).toBeInTheDocument()
+})
+
+test('Discover combines browse and search, while My Compute has its own page', async () => {
+  api.session.mockResolvedValue({ user: { display_name: 'Test Renter', email: 'renter@example.test' } })
+  render(<App />)
+  expect(await screen.findByRole('heading', { name: 'Available machines (0)' })).toBeInTheDocument()
+  fireEvent.click(screen.getByRole('button', { name: 'AI inference' }))
+  fireEvent.click(screen.getByRole('button', { name: 'Find Compute' }))
+  expect(await screen.findByText(/No provider currently matches/)).toBeInTheDocument()
+  expect(api.search).toHaveBeenCalledWith(expect.objectContaining({ min_vram_mb: 8192 }))
+  fireEvent.click(screen.getByRole('button', { name: 'Browse machines' }))
+  expect(await screen.findByRole('heading', { name: 'Available machines (0)' })).toBeInTheDocument()
+
+  fireEvent.click(await screen.findByRole('button', { name: 'My Compute' }))
+  expect(await screen.findByText(/No active reservations/)).toBeInTheDocument()
+  expect(screen.queryByRole('button', { name: 'Find Compute' })).toBeNull()
+  fireEvent.click(screen.getByRole('button', { name: 'Discover' }))
+  expect(screen.getByRole('button', { name: 'AI inference' })).toHaveAttribute('aria-pressed', 'true')
+})
+
+test('opens job setup from a previously confirmed reservation', async () => {
+  api.session.mockResolvedValue({ user: { display_name: 'Test Renter', email: 'renter@example.test' } })
+  const booking = { reservation_id: 'saved-booking', status: 'confirmed', quoted_paise: 4200, has_job: false }
+  api.myReservations.mockResolvedValue({ reservations: [booking] })
+  api.getReservation.mockResolvedValue({ ...booking, reserved_gpu_model: null, job: null })
+  render(<App />)
+  fireEvent.click(await screen.findByRole('button', { name: 'My Compute' }))
+  fireEvent.click(await screen.findByRole('button', { name: 'Open job setup' }))
+  expect(await screen.findByRole('button', { name: 'Submit Job' })).toBeInTheDocument()
+  expect(api.getReservation).toHaveBeenCalledWith('saved-booking')
+})
+
+test('both landing-page sign-in buttons open the same login form', async () => {
+  window.history.replaceState(null, '', '/')
+  const { container } = render(<App />)
+  await screen.findAllByRole('button', { name: 'Sign in' })
+  const dialog = container.querySelector('dialog[aria-labelledby="sign-in-title"]')
+  dialog.showModal = vi.fn(() => { dialog.open = true })
+  const buttons = screen.getAllByRole('button', { name: 'Sign in' })
+  expect(buttons).toHaveLength(2)
+  buttons.forEach((button) => fireEvent.click(button))
+  expect(dialog.showModal).toHaveBeenCalledTimes(2)
+  expect(screen.getByRole('dialog', { name: 'Sign in' })).toBeInTheDocument()
+  expect(await screen.findByRole('form', { name: 'Account access' })).toBeInTheDocument()
+  expect(screen.getByRole('textbox', { name: 'Email' })).toHaveFocus()
+  expect(window.location.pathname).toBe('/')
+})
+
+test('marketplace sign-in opens in place and keeps the current search after login', async () => {
+  api.login.mockResolvedValue({ user: { display_name: 'Test Renter' } })
+  const { container } = render(<App />)
+  await screen.findAllByRole('button', { name: 'Sign in' })
+  const dialog = container.querySelector('dialog[aria-labelledby="sign-in-title"]')
+  dialog.showModal = () => { dialog.open = true }
+  dialog.close = () => { dialog.open = false }
+  fireEvent.click(screen.getByRole('button', { name: 'AI inference' }))
+  fireEvent.click(screen.getByRole('button', { name: 'Sign in' }))
+  const popup = within(screen.getByRole('dialog', { name: 'Sign in' }))
+  fireEvent.change(popup.getByLabelText('Email'), { target: { value: 'renter@example.test' } })
+  fireEvent.change(popup.getByLabelText('Password'), { target: { value: 'test-password' } })
+  fireEvent.submit(popup.getByRole('form', { name: 'Account access' }))
+  expect(await screen.findByRole('button', { name: 'Sign out' })).toBeInTheDocument()
+  expect(screen.queryByRole('dialog')).toBeNull()
+  expect(window.location.pathname).toBe('/discover')
+  expect(screen.getByRole('button', { name: 'AI inference' })).toHaveAttribute('aria-pressed', 'true')
+})
+
+test.each([
+  ['How it works', 'How it works', 'Enroll your machine'],
+  ['FAQ', 'Frequently asked questions', 'Do I need an account to browse?'],
+])('marketplace opens %s in a pop-up', async (label, title, detail) => {
+  const { container } = render(<App />)
+  await screen.findByRole('button', { name: label })
+  const dialog = container.querySelector('dialog[aria-labelledby="help-dialog-title"]')
+  dialog.showModal = () => { dialog.open = true }
+  fireEvent.click(screen.getByRole('button', { name: label }))
+  expect(within(screen.getByRole('dialog', { name: title })).getByText(detail)).toBeInTheDocument()
+  expect(window.location.pathname).toBe('/discover')
+  expect(await screen.findByRole('heading', { name: 'Available machines (0)' })).toBeInTheDocument()
+})
+
+test('the landing page shows sign out for a signed-in user', async () => {
+  window.history.replaceState(null, '', '/')
+  api.session.mockResolvedValue({ user: {} })
+  const { container } = render(<App />)
+  await screen.findAllByRole('button', { name: 'Sign out' })
+  const dialog = container.querySelector('dialog[aria-labelledby="sign-out-title"]')
+  dialog.showModal = () => { dialog.open = true }
+  expect(screen.queryByRole('button', { name: 'Sign in' })).toBeNull()
+  const signOutButtons = screen.getAllByRole('button', { name: 'Sign out' })
+  expect(signOutButtons).toHaveLength(2)
+  fireEvent.click(signOutButtons[0])
+  expect(screen.getByRole('dialog', { name: 'Sign out of NODEVA?' })).toBeInTheDocument()
+})
+
+test.each([
+  ['/', 'Share compute'],
+  ['/', 'For providers', 'Homepage'],
+  ['/', 'For providers', 'Footer'],
+  ['/how-it-works', 'Start sharing'],
+])('%s links %s to the provider dashboard (%s)', async (path, label, navigation) => {
+  api.session.mockResolvedValue({ user: { display_name: 'Test Provider' } })
+  window.history.replaceState(null, '', path)
+  const { rerender } = render(<App />)
+  const scope = navigation ? within(await screen.findByRole('navigation', { name: navigation })) : screen
+  const shareLink = await scope.findByRole('link', { name: label, exact: true })
+  expect(shareLink).toHaveAttribute('href', '/discover?view=share')
+
+  window.history.pushState(null, '', shareLink.getAttribute('href'))
+  rerender(<App />)
+  expect(screen.getByRole('heading', { name: 'Share Compute' })).toBeInTheDocument()
+  expect(screen.queryByRole('heading', { name: 'Sign in' })).toBeNull()
+  expect(await screen.findByRole('heading', { name: 'My Machines' })).toBeInTheDocument()
+})
+
+test('Share Compute prompts guests to sign in', async () => {
+  window.history.replaceState(null, '', '/discover?view=share')
+  render(<App />)
+  expect(await screen.findByRole('form', { name: 'Account access' })).toBeInTheDocument()
+  expect(api.providerDashboard).not.toHaveBeenCalled()
+})
+
+test.each([
+  ['/about', 'About NODEVA', 'Why we built NODEVA'],
+  ['/faq', 'Frequently asked questions', 'Do I need an account to browse?'],
+  ['/how-it-works', 'How it works', 'Enroll your machine'],
+])('renders the dedicated %s page', (path, title, detail) => {
+  window.history.replaceState(null, '', path)
+  render(<App />)
+  expect(screen.getByRole('heading', { name: title, level: 1 })).toBeInTheDocument()
+  expect(screen.getByText(detail, { exact: true })).toBeInTheDocument()
+  expect(api.listNodes).not.toHaveBeenCalled()
+})
+
+test('the marketplace opens a sign-out confirmation without leaving the page', async () => {
+  api.session.mockResolvedValue({ user: { display_name: 'Test Renter', email: 'renter@example.test' } })
+  const { container } = render(<App />)
+  await screen.findByRole('button', { name: 'Sign out' })
+  const dialog = container.querySelector('dialog')
+  dialog.showModal = () => { dialog.open = true }
+  const trigger = screen.getByRole('button', { name: 'Sign out' })
+  expect(screen.queryByRole('dialog')).toBeNull()
+  fireEvent.click(trigger)
+  const confirmation = within(screen.getByRole('dialog', { name: 'Sign out of NODEVA?' }))
+  expect(confirmation.getByRole('button', { name: 'Cancel' })).toBeInTheDocument()
+  expect(confirmation.getByRole('button', { name: 'Sign out' })).toBeInTheDocument()
+  expect(localStorage.getItem('nodeva_session')).toBeNull()
+  expect(window.location.pathname).toBe('/discover')
+  expect(await screen.findByRole('heading', { name: 'Available machines (0)' })).toBeInTheDocument()
+})
+
+test('the renter and provider walkthroughs expand independently', () => {
+  window.history.replaceState(null, '', '/how-it-works')
+  render(<App />)
+  const first = screen.getByRole('button', { name: 'Find a machine' })
+  const booking = screen.getByRole('button', { name: 'Reserve a window' })
+  const provider = screen.getByRole('button', { name: 'Enroll your machine' })
+  expect(first).toHaveAttribute('aria-expanded', 'true')
+  fireEvent.click(booking)
+  expect(first).toHaveAttribute('aria-expanded', 'false')
+  expect(booking).toHaveAttribute('aria-expanded', 'true')
+  expect(provider).toHaveAttribute('aria-expanded', 'true')
+  expect(screen.getByText(/review the quoted total/)).toBeVisible()
+})

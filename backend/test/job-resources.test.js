@@ -16,6 +16,7 @@ import { EventEmitter } from 'node:events';
 import http from 'node:http';
 import crypto from 'node:crypto';
 import { createPool } from '../src/db/pool.js';
+import { retryJobCancellations } from '../src/reservations/reconciler.js';
 import { createApp } from '../src/api/server.js';
 import { TYPE } from '../src/ws/protocol.js';
 import { encode } from '../src/lib/canonical.js';
@@ -87,6 +88,13 @@ class HonestWorker {
       this.sock.receive({ type: TYPE.COMMITTED, reservation_id: msg.reservation_id });
       return;
     }
+    if (msg.type === TYPE.RESERVE_RELEASE) {
+      this.sock.receive({ type: TYPE.RELEASE_ACK, reservation_id: msg.reservation_id });
+    }
+    if (msg.type === TYPE.JOB_CANCEL) {
+      this.cancelledJob = msg.job_id;
+      this.sock.receive({ type: TYPE.JOB_CANCEL_ACK, job_id: msg.job_id, accepted: true });
+    }
     if (msg.type === TYPE.JOB_SUBMIT) {
       this.jobSubmit = msg;
       this.sock.receive({ type: TYPE.JOB_ACCEPTED, job_id: msg.job_id });
@@ -125,8 +133,8 @@ async function signUp(label) {
 }
 
 /** Enrolls a node with the given specs and books+confirms an hour on it. */
-async function setUpConfirmedReservation({ dayOffset, cpuCores, ramMb }) {
-  const buyer = await signUp('buyer');
+async function setUpConfirmedReservation({ cpuCores, ramMb, buyer = null, gpu = null }) {
+  buyer ??= await signUp('buyer');
   const providerAuth = await signUp('provider');
   await fetch(`${base}/providers/me`, { method: 'POST', headers: authed(providerAuth.token) });
 
@@ -142,7 +150,14 @@ async function setUpConfirmedReservation({ dayOffset, cpuCores, ramMb }) {
   const worker = new HonestWorker(node_id, kp);
   await worker.connect(hub);
 
-  const startsAt = Date.UTC(2033, 0, dayOffset, 10, 0);
+  worker.sock.receive({ type: TYPE.HEARTBEAT, gpu,
+    job_capacity: { cpu_cores: cpuCores, ram_mb: ramMb - 1024 } });
+  const startsAt = Date.now() + 2000;
+  const availability = await fetch(`${base}/nodes/${node_id}/availability`, {
+    method: 'POST', headers: { ...authed(providerAuth.token), 'content-type': 'application/json' },
+    body: JSON.stringify({ window_start: startsAt, window_end: startsAt + 3_600_000 }),
+  });
+  assert.equal(availability.status, 201);
   const reserveRes = await json(await fetch(`${base}/reservations`, {
     method: 'POST', headers: { ...authed(buyer.token), 'content-type': 'application/json' },
     body: JSON.stringify({ node_id, starts_at: startsAt, ends_at: startsAt + 3_600_000 }),
@@ -150,26 +165,27 @@ async function setUpConfirmedReservation({ dayOffset, cpuCores, ramMb }) {
   await fetch(`${base}/reservations/${reserveRes.reservation_id}/confirm`, {
     method: 'POST', headers: authed(buyer.token),
   });
+  await new Promise((resolve) => setTimeout(resolve, Math.max(0, startsAt - Date.now() + 1)));
   return { buyer, worker, reservation_id: reserveRes.reservation_id };
 }
 
-async function submitJob(buyer, reservationId) {
+async function submitJob(buyer, reservationId, partnerId, useGpu = false) {
   return fetch(`${base}/reservations/${reservationId}/jobs`, {
     method: 'POST', headers: { ...authed(buyer.token), 'content-type': 'application/json' },
-    body: JSON.stringify({ image: 'alpine:3.20', command: ['echo', 'hi'] }),
+    body: JSON.stringify({ image: 'alpine:3.20', command: ['echo', 'hi'], verify_against_reservation_id: partnerId, use_gpu: useGpu }),
   });
 }
 
 test('a job carries the reserved node\'s own advertised RAM and CPU limits', { skip }, async () => {
   const { buyer, worker, reservation_id } = await setUpConfirmedReservation({
-    dayOffset: 1, cpuCores: 16, ramMb: 32768,
+    cpuCores: 16, ramMb: 32768,
   });
 
   const res = await submitJob(buyer, reservation_id);
   assert.equal(res.status, 202);
 
   assert.ok(worker.jobSubmit, 'the node must actually have received the job');
-  assert.equal(worker.jobSubmit.memory_mb, 32768, 'must be the node\'s enrolled ram_mb');
+  assert.equal(worker.jobSubmit.memory_mb, 31744, 'must respect the worker RAM ceiling');
   assert.equal(worker.jobSubmit.cpus, 16, 'must be the node\'s enrolled cpu_cores');
 });
 
@@ -178,12 +194,76 @@ test('a differently specced node gets its OWN limits, not a shared constant', { 
   // passes the test above on its own. Two nodes with different specs must
   // produce two different limits.
   const { buyer, worker, reservation_id } = await setUpConfirmedReservation({
-    dayOffset: 2, cpuCores: 4, ramMb: 8192,
+    cpuCores: 4, ramMb: 8192,
   });
 
   const res = await submitJob(buyer, reservation_id);
   assert.equal(res.status, 202);
 
-  assert.equal(worker.jobSubmit.memory_mb, 8192);
+  assert.equal(worker.jobSubmit.memory_mb, 7168);
   assert.equal(worker.jobSubmit.cpus, 4);
+});
+
+
+test('a verified cancellation is queued for an offline worker and settles both reservations', { skip }, async () => {
+  const a = await setUpConfirmedReservation({ cpuCores: 4, ramMb: 8192 });
+  const b = await setUpConfirmedReservation({ cpuCores: 4, ramMb: 8192, buyer: a.buyer });
+  assert.equal((await submitJob(a.buyer, a.reservation_id, b.reservation_id)).status, 202);
+  b.worker.sock.close();
+  const headers = authed(a.buyer.token);
+  const response = await fetch(`${base}/reservations/${a.reservation_id}/cancel`, { method: 'POST', headers });
+  assert.equal(response.status, 202);
+  assert.equal(a.worker.cancelledJob, a.worker.jobSubmit.job_id);
+  assert.equal(b.worker.cancelledJob, undefined);
+
+  const pending = await json(await fetch(`${base}/reservations`, { headers }));
+  assert.equal(pending.reservations.filter((row) => row.cancel_requested_at && row.status === 'running').length, 2);
+
+  b.worker.sock = new FakeSocket((msg) => b.worker._onHubMessage(msg));
+  await b.worker.connect(hub);
+  await retryJobCancellations(pool, hub);
+  assert.equal(b.worker.cancelledJob, b.worker.jobSubmit.job_id);
+  for (const { worker } of [a, b]) {
+    worker.sock.receive({ type: TYPE.JOB_RESULT, job_id: worker.jobSubmit.job_id,
+      status: 'cancelled', exit_code: 137, duration_seconds: 5 });
+  }
+  for (let attempts = 0; attempts < 40; attempts++) {
+    const result = await json(await fetch(`${base}/reservations`, { headers }));
+    if (result.reservations.length === 0) return;
+    await new Promise((resolve) => setTimeout(resolve, 50));
+  }
+  assert.fail('cancelled reservations remained in the active list');
+});
+
+
+test('GPU booking, device attachment, peak memory and machine readings stay distinct', { skip }, async () => {
+  const gpu = { model: 'RTX 4090', vram_free_mb: 20000, utilization_pct: 91 };
+  const { buyer, worker, reservation_id } = await setUpConfirmedReservation({ cpuCores: 8, ramMb: 8192, gpu });
+  const response = await submitJob(buyer, reservation_id, undefined, true);
+  assert.equal(response.status, 202);
+  const { job_id } = await json(response);
+  worker.sock.receive({ type: TYPE.JOB_STARTED, job_id, gpu_attached: true, gpu_model: gpu.model });
+  worker.sock.receive({ type: TYPE.JOB_GPU_METRICS, job_id, gpu_peak_memory_mib: 512 });
+  worker.sock.receive({ type: TYPE.JOB_GPU_METRICS, job_id, gpu_peak_memory_mib: 256 });
+  const getJob = async () => json(await fetch(`${base}/jobs/${job_id}`, { headers: authed(buyer.token) }));
+  let running;
+  for (let attempt = 0; attempt < 40; attempt++) {
+    running = await getJob();
+    if (running.gpu_peak_memory_mib === 512 && running.gpu_attached) break;
+    await new Promise((resolve) => setTimeout(resolve, 25));
+  }
+  assert.equal(running.gpu_peak_memory_mib, 512);
+  assert.equal(running.gpu_attached, true);
+  assert.equal(running.reserved_gpu_model, gpu.model);
+  assert.equal(running.gpu_telemetry.utilization_pct, 91);
+  worker.sock.receive({ type: TYPE.JOB_RESULT, job_id, status: 'succeeded', exit_code: 0,
+    duration_seconds: 2, gpu_attached: true, gpu_model: gpu.model, gpu_peak_memory_mib: 768 });
+  let finished;
+  for (let attempt = 0; attempt < 40; attempt++) {
+    finished = await getJob();
+    if (finished.status === 'succeeded') break;
+    await new Promise((resolve) => setTimeout(resolve, 25));
+  }
+  assert.equal(finished.status, 'succeeded');
+  assert.equal(finished.gpu_peak_memory_mib, 768);
 });

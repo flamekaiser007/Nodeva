@@ -58,6 +58,8 @@ class PresentWorker {
       signature_hex: this.kp.sign(Buffer.from(challenge.nonce, 'utf8')).toString('hex'),
     });
     await welcomed;
+    this.sock.receive({ type: TYPE.HEARTBEAT, job_capacity: { cpu_cores: 8, ram_mb: 7168 },
+      gpu: { model: 'RTX 4090', vram_free_mb: 22528 } });
   }
 
   _onHubMessage(msg) {
@@ -133,8 +135,8 @@ test('a bookable node appears in the catalogue with its specs and windows', { sk
   const mine = nodes.find((n) => n.id === node_id);
   assert.ok(mine, 'an online node with an availability window must be listed');
   assert.equal(mine.gpu_model, 'RTX 4090');
-  assert.equal(mine.ram_mb, 32768);
-  assert.equal(mine.cpu_cores, 16);
+  assert.equal(mine.ram_mb, 7168);
+  assert.equal(mine.cpu_cores, 8);
   // The browse page's whole point: you can see WHEN it is bookable without
   // having guessed a time window first.
   assert.equal(mine.availability.length, 1);
@@ -298,4 +300,40 @@ test('search will not offer a node whose slot is already booked', { skip }, asyn
   const after = await search();
   assert.ok(!after.results.some((r) => r.node.id === node_id),
     'that exact hour is sold, so it must no longer be a search result');
+});
+
+test('a booking rechecks resource requirements against the latest heartbeat', { skip }, async () => {
+  const start = Date.now() + HOUR;
+  const nodeId = await nodeWithWindow(start, 2);
+  const buyer = await newProvider();
+  const response = await fetch(`${base}/reservations`, {
+    method: 'POST',
+    headers: { ...authed(buyer.token), 'content-type': 'application/json' },
+    body: JSON.stringify({
+      node_id: nodeId, starts_at: start, ends_at: start + HOUR,
+      requirements: { min_cpu_cores: 4, min_ram_mb: 8192, min_vram_mb: 0 },
+    }),
+  });
+  assert.equal(response.status, 409);
+  assert.equal((await response.json()).error, 'worker_capacity_changed');
+});
+
+test('search offers the next full-length slot when the requested window is booked', { skip }, async () => {
+  const start = Date.now() + 24 * HOUR;
+  const nodeId = await nodeWithWindow(start, 5);
+  await book(nodeId, start, start + 2 * HOUR);
+  const response = await fetch(`${base}/search`, {
+    method: 'POST', headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({
+      starts_at: start, ends_at: start + HOUR,
+      min_cpu_cores: 4, min_ram_mb: 7000, min_vram_mb: 1024,
+      max_price_paise_hr: 4300,
+    }),
+  });
+  assert.equal(response.status, 200);
+  const { results, next_slot } = await json(response);
+  assert.deepEqual(results, []);
+  assert.equal(next_slot.node.id, nodeId);
+  assert.equal(next_slot.starts_at, start + 2 * HOUR);
+  assert.equal(next_slot.ends_at, start + 3 * HOUR);
 });

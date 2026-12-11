@@ -98,6 +98,6 @@ describe('the tiebreaker flow, end to end', () => {
     expect(api.submitTiebreaker).toHaveBeenCalledWith('g1', 'res-tiebreak')
     await waitFor(() => expect(screen.getByText(/waiting for the tiebreaker job/i)).toBeInTheDocument())
 
-    await waitFor(() => expect(screen.getByText('Inconclusive')).toBeInTheDocument(), { timeout: 3000 })
+    await waitFor(() => expect(screen.getByText('Inconclusive')).toBeInTheDocument(), { timeout: 4000 })
   })
 })

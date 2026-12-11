@@ -2,7 +2,9 @@
 // the API surface is small enough that a hand-written wrapper stays more
 // readable than the machinery to generate one.
 
-const BASE = import.meta.env.VITE_API_URL ?? 'http://localhost:3100'
+const BASE = import.meta.env.VITE_API_URL === '/'
+  ? window.location.origin
+  : import.meta.env.VITE_API_URL ?? `${window.location.protocol}//${window.location.hostname}:3100`
 
 /**
  * The WebSocket URL a provider's worker must dial, derived from whichever
@@ -26,28 +28,28 @@ class ApiError extends Error {
   }
 }
 
-// The session token lives here, not scattered through call sites -- one
-// place to read it, one place to clear it, one place a future refresh-token
-// scheme would hook into.
-let token = null
-export function setToken(t) { token = t }
-
 async function request(path, options = {}) {
   const headers = { 'content-type': 'application/json', ...options.headers }
-  if (token) headers.authorization = `Bearer ${token}`
-  const res = await fetch(`${BASE}${path}`, { ...options, headers })
+  const res = await fetch(`${BASE}${path}`, { ...options, headers, credentials: 'include' })
   const body = await res.json().catch(() => null)
   if (!res.ok) throw new ApiError(res.status, body)
   return body
 }
 
 export const api = {
+  sendQuestion: (email, question) =>
+    request('/support/questions', { method: 'POST', body: JSON.stringify({ email, question }) }),
+
   // --- auth --------------------------------------------------------
   signup: (email, password, display_name) =>
-    request('/auth/signup', { method: 'POST', body: JSON.stringify({ email, password, display_name }) }),
+    request('/auth/signup', { method: 'POST', headers: { 'x-nodeva-session': 'cookie' }, body: JSON.stringify({ email, password, display_name }) }),
 
   login: (email, password) =>
-    request('/auth/login', { method: 'POST', body: JSON.stringify({ email, password }) }),
+    request('/auth/login', { method: 'POST', headers: { 'x-nodeva-session': 'cookie' }, body: JSON.stringify({ email, password }) }),
+
+  session: () => request('/auth/session'),
+
+  logout: () => request('/auth/logout', { method: 'POST' }),
 
   // Always resolves with the same generic message whether the email exists
   // or not -- the backend deliberately never reveals which, see server.js.
@@ -67,11 +69,13 @@ export const api = {
   // No user_id parameter: the backend derives the owner from the bearer
   // token, never from a client-supplied field (see server.js's ownership
   // checks -- that used to be a real authorization hole).
-  reserve: (node_id, starts_at, ends_at) =>
+  reserve: (node_id, starts_at, ends_at, requirements) =>
     request('/reservations', {
       method: 'POST',
-      body: JSON.stringify({ node_id, starts_at, ends_at }),
+      body: JSON.stringify({ node_id, starts_at, ends_at, requirements }),
     }),
+
+  myReservations: () => request('/reservations'),
 
   // Returns either {status:'confirmed', ...} directly (no live gateway
   // configured on the backend) or {requires_payment:true, order_id,
@@ -79,6 +83,9 @@ export const api = {
   // -- the caller must run Checkout.js and then call verifyPayment).
   confirmReservation: (reservationId) =>
     request(`/reservations/${reservationId}/confirm`, { method: 'POST' }),
+
+  cancelReservation: (reservationId) =>
+    request(`/reservations/${reservationId}/cancel`, { method: 'POST' }),
 
   verifyPayment: (reservationId, { razorpay_order_id, razorpay_payment_id, razorpay_signature }) =>
     request(`/reservations/${reservationId}/confirm/verify`, {
@@ -95,10 +102,10 @@ export const api = {
   // Pass verify_against_reservation_id (a second, separately booked and
   // confirmed reservation on a DIFFERENT node) to run this identical job on
   // both and compare results -- see docs/security-model.md's Direction 2.
-  submitJob: (reservationId, { image, command, timeout_seconds, verify_against_reservation_id }) =>
+  submitJob: (reservationId, { image, command, timeout_seconds, verify_against_reservation_id, use_gpu }) =>
     request(`/reservations/${reservationId}/jobs`, {
       method: 'POST',
-      body: JSON.stringify({ image, command, timeout_seconds, verify_against_reservation_id }),
+      body: JSON.stringify({ image, command, timeout_seconds, verify_against_reservation_id, use_gpu }),
     }),
 
   getJob: (jobId) => request(`/jobs/${jobId}`),
@@ -126,11 +133,17 @@ export const api = {
   // referenced by past reservations with ON DELETE RESTRICT). Refused with
   // 409 while the node has a live reservation, so a provider can't strand
   // a paying user's in-progress booking.
+  runReadinessTest: (nodeId) => request(`/nodes/${nodeId}/readiness-test`, { method: 'POST' }),
   retireNode: (nodeId) => request(`/nodes/${nodeId}/retire`, { method: 'POST' }),
 
   addAvailability: (nodeId, window_start, window_end) =>
     request(`/nodes/${nodeId}/availability`, {
       method: 'POST', body: JSON.stringify({ window_start, window_end }),
+    }),
+
+  removeAvailability: (nodeId, window_start, window_end) =>
+    request(`/nodes/${nodeId}/availability`, {
+      method: 'DELETE', body: JSON.stringify({ window_start, window_end }),
     }),
 }
 

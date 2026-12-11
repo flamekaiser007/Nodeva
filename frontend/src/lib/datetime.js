@@ -13,3 +13,12 @@ export function toDatetimeLocalValue(d) {
   const pad = (n) => String(n).padStart(2, '0')
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`
 }
+
+// Use the next local midnight rather than adding a fixed 24 hours. Calendar
+// days can be 23 or 25 hours across daylight-saving transitions.
+export function nextLocalDayStart(value) {
+  const next = new Date(value)
+  next.setHours(0, 0, 0, 0)
+  next.setDate(next.getDate() + 1)
+  return next.getTime()
+}

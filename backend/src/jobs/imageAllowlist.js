@@ -11,21 +11,14 @@
 //   - It stops a user from submitting a wholly arbitrary,
 //     attacker-controlled image (some throwaway account's malicious repo)
 //     -- the direct version of the attack the security doc names.
-//   - It does NOT pin digests. A tag like `python:3.12` can still be
-//     re-pointed to different content over time by whoever controls that
-//     repo. The default allowlist sticks to Docker Hub's official images
-//     specifically because that IS a vetted maintenance process -- but
-//     trusting a maintainer is not the same guarantee as a cryptographic
-//     digest pin (`python@sha256:...`), which this does not require.
-//     Forcing digest pins would close that gap but trades away usability
-//     (a user must resolve and supply a digest for every job); that
-//     tradeoff is a product decision for whoever operates a real
-//     deployment to make deliberately, not something to force silently
-//     into an MVP that has no such operator yet.
+//   - Tags are mutable. Set REQUIRE_IMAGE_DIGESTS=true to require immutable
+//     SHA-256 references, including for images used by job templates.
 
 const DEFAULT_ALLOWED_REPOS = [
   'alpine', 'ubuntu', 'debian', 'python', 'node', 'golang',
   'pytorch/pytorch', 'tensorflow/tensorflow', 'nvidia/cuda',
+  // Images offered by the built-in FFmpeg and Blender job templates.
+  'jrottenberg/ffmpeg', 'nytimes/blender',
 ];
 
 function allowedRepos() {
@@ -69,6 +62,10 @@ export function checkImageAllowed(image) {
       allowed: false,
       reason: `image repository '${parsed.repo}' is not on the allowed list (${repos.join(', ')})`,
     };
+  }
+  if ((parsed.pinned || process.env.REQUIRE_IMAGE_DIGESTS === 'true')
+      && (!parsed.pinned || !/^sha256:[a-f0-9]{64}$/.test(parsed.ref))) {
+    return { allowed: false, reason: 'Use an image pinned to a valid sha256 digest.' };
   }
   return { allowed: true };
 }

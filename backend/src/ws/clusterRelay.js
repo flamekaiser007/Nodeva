@@ -69,8 +69,8 @@ function channels(namespace) {
 // per-request Express state), so calling them on a REMOTE instance with
 // the same arguments produces the same effect as calling them locally.
 const RELAYABLE_METHODS = [
-  'requestReservation', 'submitJob', 'commitReservation',
-  'queryReservationStatus', 'releaseReservation',
+  'requestReservation', 'submitJob', 'cancelJob', 'commitReservation',
+  'queryReservationStatus', 'releaseReservation', 'getHeartbeat', 'requestReadinessTest',
 ];
 
 // Reconstructs a thrown error's TYPE across the Redis boundary -- a plain

@@ -288,3 +288,16 @@ test('submitJob omits the limits entirely when the node specs are unknown', asyn
   sock.receive({ type: TYPE.JOB_ACCEPTED, job_id: 'j1' });
   await p;
 });
+
+test('readiness requests accept acknowledgement from the target worker', async () => {
+  const kp = keypair();
+  const hub = new Hub({ lookupPublicKey: async () => kp.raw });
+  const sock = await authed(hub, 'provider', kp);
+  const other = await authed(hub, 'other', kp);
+  const request = hub.requestReadinessTest('provider');
+  const sent = sock.lastSent();
+  assert.equal(sent.type, TYPE.READINESS_TEST);
+  other.receive({ type: TYPE.READINESS_ACK, request_id: sent.request_id, accepted: false });
+  sock.receive({ type: TYPE.READINESS_ACK, request_id: sent.request_id, accepted: true });
+  assert.deepEqual(await request, { request_id: sent.request_id });
+});

@@ -12,7 +12,8 @@ HOUR = 3_600_000
 
 
 @pytest.fixture
-def store(tmp_path):
+def store(tmp_path, monkeypatch):
+    monkeypatch.setattr(ReservationStore, "_now_ms", lambda self: T0)
     return ReservationStore(tmp_path / "res.sqlite")
 
 

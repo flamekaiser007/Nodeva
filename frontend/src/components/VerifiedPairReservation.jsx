@@ -1,7 +1,11 @@
+import JobGpuDetails from './JobGpuDetails'
+import { jobCapacityError } from '../lib/resources'
 import { useEffect, useRef, useState } from 'react'
 import { api } from '../api'
 import { confirmAndPay, RAZORPAY_HANDLED } from '../lib/confirmPayment'
 import DisputeResolution from './DisputeResolution'
+import JobTemplatePicker from './JobTemplatePicker'
+import { buildJobCommand, canRunTemplate } from './jobTemplates'
 
 const STEP_LABEL = {
   held: 'Held — awaiting payment',
@@ -11,6 +15,7 @@ const STEP_LABEL = {
   failed_user: 'Failed (workload)',
   failed_provider: 'Failed (provider) — refunded',
   disputed: 'Disputed — refunded in full',
+  cancelled: 'Cancelled',
 }
 
 // The UI half of duplicate-execution verification (docs/security-model.md's
@@ -29,9 +34,18 @@ export default function VerifiedPairReservation({ pair, onSettled }) {
   const [busyB, setBusyB] = useState(false)
   const [errorA, setErrorA] = useState(null)
   const [errorB, setErrorB] = useState(null)
+  const [cancelBusyA, setCancelBusyA] = useState(false)
+  const [cancelBusyB, setCancelBusyB] = useState(false)
+  const [cancelNoticeA, setCancelNoticeA] = useState(null)
+  const [cancelNoticeB, setCancelNoticeB] = useState(null)
 
   const [image, setImage] = useState('alpine:3.20')
   const [command, setCommand] = useState('echo hello from your verified GPU nodes')
+  const [templateId, setTemplateId] = useState('custom')
+  const [useGpu, setUseGpu] = useState(false)
+  const [primaryJob, setPrimaryJob] = useState(null)
+  const [peerJob, setPeerJob] = useState(null)
+  const [groupCancelPending, setGroupCancelPending] = useState(false)
   const [submitBusy, setSubmitBusy] = useState(false)
   const [submitError, setSubmitError] = useState(null)
   const [job, setJob] = useState(null)
@@ -53,7 +67,6 @@ export default function VerifiedPairReservation({ pair, onSettled }) {
         const j = await api.getJob(jobId)
         setJob(j)
         const jobDone = !['running', 'queued', 'starting'].includes(j.status)
-        if (!jobDone) return
         // A job's own status is one node's individual outcome, not the
         // RESERVATION's -- a mismatch settles both reservations as
         // 'disputed' even though each job may separately report
@@ -63,7 +76,9 @@ export default function VerifiedPairReservation({ pair, onSettled }) {
         // as terminal, so keep polling both reservations until neither is
         // still 'running'.
         const [ra, rb] = await Promise.all([api.getReservation(resAId), api.getReservation(resBId)])
-        if (ra.status === 'running' || rb.status === 'running') return
+        setPrimaryJob(ra.job)
+        setPeerJob(rb.job)
+        if (!jobDone || ra.status === 'running' || rb.status === 'running') return
         clearInterval(pollRef.current)
         setFinalA(ra.status); setFinalB(rb.status)
         setA((r) => ({ ...r, status: ra.status }))
@@ -97,6 +112,8 @@ export default function VerifiedPairReservation({ pair, onSettled }) {
       const recoveredJob = ra.job ?? rb.job
       if (!recoveredJob) return
       setJob(recoveredJob)
+      setPrimaryJob(ra.job)
+      setPeerJob(rb.job)
       if (ra.status === 'running' || rb.status === 'running') {
         pollJob(recoveredJob.job_id, pair.a.reservation_id, pair.b.reservation_id)
       } else {
@@ -127,20 +144,62 @@ export default function VerifiedPairReservation({ pair, onSettled }) {
     }
   }
 
+  async function cancelOne(which) {
+    const res = which === 'a' ? a : b
+    const setBusy = which === 'a' ? setCancelBusyA : setCancelBusyB
+    const setErr = which === 'a' ? setErrorA : setErrorB
+    const setRes = which === 'a' ? setA : setB
+    const setNotice = which === 'a' ? setCancelNoticeA : setCancelNoticeB
+    const warning = res.status === 'held'
+      ? `Cancel the unpaid ${which === 'a' ? 'Node A' : 'Node B'} reservation hold? Any payment captured during checkout will be refunded.`
+      : `Cancel the ${which === 'a' ? 'Node A' : 'Node B'} reservation? Its full amount will be refunded under the current cancellation policy.`
+    if (!window.confirm(warning)) return
+    setBusy(true); setErr(null); setNotice(null)
+    try {
+      const result = await api.cancelReservation(res.reservation_id)
+      setRes((r) => ({ ...r, status: 'cancelled' }))
+      setNotice(result.refund_status === 'refunded' ? 'Refund issued.'
+        : result.refund_status === 'queued_for_retry' ? 'Refund queued for retry.'
+          : result.refund_status === 'processing' ? 'Refund processing.'
+            : 'No external payment was captured.')
+    } catch (e) {
+      setErr(e.message)
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  async function cancelGroup() {
+    if (!window.confirm('Request cancellation of both jobs? Used compute time may still be charged.')) return
+    setSubmitBusy(true)
+    setSubmitError(null)
+    try {
+      await api.cancelReservation(a.reservation_id)
+      setGroupCancelPending(true)
+    } catch (error) {
+      setSubmitError(error.message === 'verification_still_starting'
+        ? 'The second job is still starting. Retry cancellation in a moment.'
+        : error.message)
+    } finally {
+      setSubmitBusy(false)
+    }
+  }
+
   async function submitJob(e) {
     e.preventDefault()
     setSubmitBusy(true); setSubmitError(null)
     try {
       const { job_id } = await api.submitJob(a.reservation_id, {
-        image, command: ['/bin/sh', '-c', command], timeout_seconds: 60,
+        image, command: buildJobCommand(templateId, command), timeout_seconds: 60, use_gpu: useGpu,
         verify_against_reservation_id: b.reservation_id,
       })
       setA((r) => ({ ...r, status: 'running' }))
       setB((r) => ({ ...r, status: 'running' }))
       setJob({ job_id, status: 'running' })
+      setPrimaryJob({ job_id, status: 'running', gpu_requested: useGpu })
       pollJob(job_id, a.reservation_id, b.reservation_id)
     } catch (e) {
-      setSubmitError(e.message)
+      setSubmitError(jobCapacityError(e))
     } finally {
       setSubmitBusy(false)
     }
@@ -148,14 +207,18 @@ export default function VerifiedPairReservation({ pair, onSettled }) {
 
   const bothConfirmed = a.status === 'confirmed' && b.status === 'confirmed'
   const disputed = finalA === 'disputed' && finalB === 'disputed'
+  const bothGpuAvailable = a.gpu_available === true && b.gpu_available === true
+  const canSubmitTemplate = canRunTemplate(templateId, image, command, bothGpuAvailable)
 
   return (
     <div className="rounded-lg border border-neutral-200 bg-white p-5 shadow-sm">
       <h3 className="mb-3 font-semibold text-neutral-800">Verified Reservation (2 nodes)</h3>
 
       <div className="mb-4 grid gap-3 sm:grid-cols-2">
-        <NodeCard label="Node A" res={a} busy={busyA} error={errorA} onConfirm={() => confirmOne('a')} />
-        <NodeCard label="Node B" res={b} busy={busyB} error={errorB} onConfirm={() => confirmOne('b')} />
+        <NodeCard label="Node A" res={a} busy={busyA} cancelBusy={cancelBusyA} error={errorA}
+          notice={cancelNoticeA} onConfirm={() => confirmOne('a')} onCancel={() => cancelOne('a')} canCancel={!job} />
+        <NodeCard label="Node B" res={b} busy={busyB} cancelBusy={cancelBusyB} error={errorB}
+          notice={cancelNoticeB} onConfirm={() => confirmOne('b')} onCancel={() => cancelOne('b')} canCancel={!job} />
       </div>
 
       {hydrating && (
@@ -170,18 +233,14 @@ export default function VerifiedPairReservation({ pair, onSettled }) {
 
       {bothConfirmed && !job && (
         <form onSubmit={submitJob} className="grid gap-2">
-          <label className="text-sm">
-            <span className="font-medium text-neutral-600">Docker image</span>
-            <input value={image} onChange={(e) => setImage(e.target.value)}
-              className="mt-1 w-full rounded border border-neutral-300 px-2 py-1 font-mono text-sm" />
-          </label>
-          <label className="text-sm">
-            <span className="font-medium text-neutral-600">Command (shell)</span>
-            <input value={command} onChange={(e) => setCommand(e.target.value)}
-              className="mt-1 w-full rounded border border-neutral-300 px-2 py-1 font-mono text-sm" />
-          </label>
+          <JobTemplatePicker
+            templateId={templateId} setTemplateId={setTemplateId}
+            image={image} setImage={setImage} command={command} setCommand={setCommand}
+            useGpu={useGpu} setUseGpu={setUseGpu}
+            gpuAvailable={bothGpuAvailable} verifiedPair
+          />
           {submitError && <div className="rounded bg-red-50 px-3 py-2 text-sm text-red-700">{submitError}</div>}
-          <button disabled={submitBusy}
+          <button disabled={submitBusy || !canSubmitTemplate}
             className="mt-1 rounded bg-neutral-800 px-4 py-2 font-medium text-white hover:bg-neutral-900 disabled:opacity-50">
             {submitBusy ? 'Submitting…' : 'Submit Job to Both Nodes'}
           </button>
@@ -193,6 +252,20 @@ export default function VerifiedPairReservation({ pair, onSettled }) {
           <div className="mb-1 font-medium text-neutral-700">
             Job {job.job_id?.slice(0, 8)} — {job.status}
           </div>
+          <div className="my-2 grid gap-3 sm:grid-cols-2">
+            <div><h4 className="font-medium">Node A</h4><JobGpuDetails job={primaryJob} reservedGpu={a.reserved_gpu_model ?? a.node_model} /></div>
+            <div><h4 className="font-medium">Node B</h4><JobGpuDetails job={peerJob} reservedGpu={b.reserved_gpu_model ?? b.node_model} /></div>
+          </div>
+          {!finalA && (
+            <div className="my-2">
+              <button type="button" onClick={cancelGroup}
+                disabled={submitBusy || groupCancelPending || Boolean(job.cancel_requested_at)}
+                className="rounded border border-rose-300 px-3 py-1 text-rose-700 disabled:opacity-50">
+                {groupCancelPending || job.cancel_requested_at ? 'Cancellation pending' : 'Cancel verified jobs'}
+              </button>
+              {submitError && <p role="alert" className="mt-1 text-rose-700">{submitError}</p>}
+            </div>
+          )}
           {!finalA && <div className="text-neutral-500">Waiting for both nodes to finish and settle…</div>}
           {finalA && !disputed && (
             <div className="text-neutral-600">
@@ -214,7 +287,7 @@ export default function VerifiedPairReservation({ pair, onSettled }) {
   )
 }
 
-function NodeCard({ label, res, busy, error, onConfirm }) {
+function NodeCard({ label, res, busy, cancelBusy, error, notice, onConfirm, onCancel, canCancel }) {
   return (
     <div className="rounded border border-neutral-200 p-3">
       <div className="mb-1 flex items-center justify-between">
@@ -225,10 +298,17 @@ function NodeCard({ label, res, busy, error, onConfirm }) {
       </div>
       <div className="mb-2 text-xs text-neutral-500">₹{(res.quoted_paise / 100).toFixed(2)}</div>
       {error && <div className="mb-2 rounded bg-red-50 px-2 py-1 text-xs text-red-700">{error}</div>}
+      {notice && <div className="mb-2 rounded bg-emerald-50 px-2 py-1 text-xs text-emerald-800">{notice}</div>}
       {res.status === 'held' && (
         <button onClick={onConfirm} disabled={busy}
           className="w-full rounded bg-emerald-700 px-2 py-1.5 text-xs font-medium text-white hover:bg-emerald-800 disabled:opacity-50">
           {busy ? 'Confirming…' : 'Confirm & Pay'}
+        </button>
+      )}
+      {['held', 'confirmed'].includes(res.status) && canCancel && (
+        <button type="button" onClick={onCancel} disabled={cancelBusy}
+          className="w-full rounded border border-rose-300 px-2 py-1.5 text-xs font-medium text-rose-700 hover:bg-rose-50 disabled:opacity-50">
+          {cancelBusy ? 'Cancelling…' : 'Cancel reservation'}
         </button>
       )}
     </div>

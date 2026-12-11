@@ -97,3 +97,42 @@ export async function reconcileExpiredMismatches(pool, hub) {
 
   return { checked, mismatchesReleased };
 }
+
+// A worker can miss the release sent immediately after a failed, metered, or
+// disputed job. Those terminal reservations no longer block the platform's
+// catalogue, so reconcile the node's local lock as a backstop and prevent the
+// node from rejecting the next buyer against a slot the platform has freed.
+export async function reconcileTerminalSlots(pool, hub, batchSize = 20) {
+  const { rows } = await pool.query(
+    `SELECT reservation_id, node_id FROM reservations
+      WHERE status IN ('failed_provider','failed_user','disputed','cancelled')
+        AND receipt_sig IS NOT NULL AND reconciled_at IS NULL
+      ORDER BY updated_at DESC
+      LIMIT $1`,
+    [batchSize]);
+
+  let released = 0;
+  for (const { reservation_id, node_id } of rows) {
+    if (!hub.isOnline(node_id)) continue;
+    try {
+      await hub.releaseReservation(node_id, reservation_id);
+      await pool.query(
+        'UPDATE reservations SET reconciled_at=now() WHERE reservation_id=$1',
+        [reservation_id]);
+      released += 1;
+    } catch {
+      // Keep reconciled_at null; a later sweep retries after transient drops.
+    }
+  }
+  return { released };
+}
+
+// An acknowledgement only means the worker received the request. Keep
+// retrying until it reports a terminal result, including after reconnects.
+export async function retryJobCancellations(pool, hub) {
+  const { rows } = await pool.query(
+    `SELECT j.job_id, r.node_id FROM jobs j JOIN reservations r USING (reservation_id)
+      WHERE j.cancel_requested_at IS NOT NULL AND j.status IN ('starting', 'running')`);
+  await Promise.allSettled(rows.filter((job) => hub.isOnline(job.node_id))
+    .map((job) => hub.cancelJob(job.node_id, job.job_id)));
+}

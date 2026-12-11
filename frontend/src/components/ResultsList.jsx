@@ -1,3 +1,4 @@
+import { formatMemory } from '../lib/resources'
 const VERIFICATION_REASON_LABEL = {
   new_provider: 'new provider',
   low_reliability: 'below-average reliability',
@@ -16,7 +17,7 @@ const VERIFICATION_REASON_LABEL = {
 // them (see jobs/verification.js's file header on why this is opt-in,
 // never automatic).
 export default function ResultsList({
-  results, onReserve, reservingId,
+  results, onReserve, reservingId, nextSlot, onReserveNextSlot,
   verifyPrimary, onStartVerification, onPickPartner, onCancelVerification,
 }) {
   if (results === null) return null
@@ -25,9 +26,23 @@ export default function ResultsList({
     return (
       <div className="rounded-lg border border-dashed border-neutral-300 bg-neutral-50 p-6 text-center text-neutral-500">
         No provider currently matches those requirements for that window.
-        <div className="mt-1 text-sm">
-          Try a wider budget, a different time window, or lower requirements.
-        </div>
+        {nextSlot && !verifyPrimary ? (
+          <div className="mx-auto mt-4 max-w-md rounded-lg border border-neutral-200 bg-white p-4 text-left text-sm">
+            <h3 className="font-semibold text-neutral-800">Next bookable time</h3>
+            <p className="mt-1 font-medium text-neutral-800">{nextSlot.node.gpu_model || 'CPU-only node'}</p>
+            <p>{nextSlot.node.cpu_cores} cores · {formatMemory(nextSlot.node.ram_mb)} RAM
+              {nextSlot.node.gpu_model && ` · ${formatMemory(nextSlot.node.gpu_vram_mb)} VRAM`}
+            </p>
+            <p className="mt-2">{new Date(nextSlot.starts_at).toLocaleString()} – {new Date(nextSlot.ends_at).toLocaleString()}</p>
+            <p className="mt-1">Estimated total ₹{(nextSlot.quoted_paise / 100).toFixed(2)}</p>
+            <button disabled={Boolean(reservingId)} onClick={() => onReserveNextSlot(nextSlot)}
+              className="mt-3 rounded bg-emerald-700 px-3 py-1.5 font-medium text-white disabled:opacity-50">
+              {reservingId ? 'Reserving…' : 'Reserve this time'}
+            </button>
+          </div>
+        ) : (
+          <div className="mt-1 text-sm">Try a wider budget, a different time window, or lower requirements.</div>
+        )}
       </div>
     )
   }
@@ -52,12 +67,12 @@ export default function ResultsList({
         const isPrimary = verifyPrimary?.node.id === r.node.id
         return (
           <div key={r.node.id}
-            className={`flex items-center justify-between rounded-lg border bg-white p-4 shadow-sm ${
-              isPrimary ? 'border-amber-300 opacity-60' : 'border-neutral-200'
+            className={`workspace-card flex flex-wrap items-center justify-between gap-3 rounded-2xl border bg-white p-5 shadow-sm ${
+              isPrimary ? 'border-amber-300 opacity-60' : 'border-[#dbe5df]'
             }`}>
             <div>
               <div className="flex items-center gap-2">
-                <span className="font-semibold text-neutral-800">{r.node.gpu_model}</span>
+                <span className="font-semibold text-neutral-800">{r.node.gpu_model || 'CPU-only node'}</span>
                 {i === 0 && !verifyPrimary && (
                   <span className="rounded-full bg-amber-100 px-2 py-0.5 text-xs font-medium text-amber-800">
                     ⭐ top match
@@ -70,8 +85,11 @@ export default function ResultsList({
                 )}
               </div>
               <div className="mt-1 text-sm text-neutral-500">
-                {(r.node.gpu_vram_mb / 1024).toFixed(0)} GB VRAM · {r.node.cpu_cores} cores ·{' '}
-                {(r.node.ram_mb / 1024).toFixed(0)} GB RAM
+                {r.node.gpu_model ? `${formatMemory(r.node.gpu_vram_mb)} VRAM · ` : ''}{r.node.cpu_cores} cores ·{' '}
+                {formatMemory(r.node.ram_mb)} RAM
+              </div>
+              <div className={`mt-1 text-xs font-medium ${r.node.gpu_available ? 'text-emerald-700' : 'text-amber-700'}`}>
+                {r.node.gpu_available ? 'GPU detected on connected worker' : 'CPU compute'}
               </div>
               <div className="mt-1 text-xs text-neutral-400">
                 reliability {(r.node.reliability * 100).toFixed(0)}% · score {r.score.toFixed(2)} ·
@@ -104,9 +122,9 @@ export default function ResultsList({
               ) : (
                 <div className="flex flex-col items-end gap-1">
                   <button
-                    disabled={reservingId === r.node.id}
+                    disabled={Boolean(reservingId)}
                     onClick={() => onReserve(r)}
-                    className="rounded bg-neutral-800 px-3 py-1.5 text-sm font-medium text-white hover:bg-neutral-900 disabled:opacity-50">
+                    className="rounded-lg bg-[#153c32] px-3 py-1.5 text-sm font-semibold text-white hover:bg-[#225849] disabled:opacity-50">
                     {reservingId === r.node.id ? 'Reserving…' : 'Reserve'}
                   </button>
                   <button

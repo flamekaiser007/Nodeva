@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { rank, feasible, coversWindow, expectedCostPaise, subtractBusy } from '../src/marketplace/scheduler.js';
+import { rank, feasible, coversWindow, expectedCostPaise, subtractBusy, nextBookableSlot } from '../src/marketplace/scheduler.js';
 
 const T = (s) => new Date(`2026-09-20T${s}:00+05:30`).getTime();
 
@@ -192,4 +192,20 @@ test('a request spanning a booking is no longer feasible', () => {
   assert.equal(coversWindow(windows, T('10:00'), T('12:00')), false, 'straddles the booking');
   assert.equal(coversWindow(windows, T('09:00'), T('10:00')), true, 'fits before it');
   assert.equal(coversWindow(windows, T('11:30'), T('13:00')), true, 'fits after it');
+});
+
+test('next slot keeps the original duration, live requirements and budget', () => {
+  const tooSmall = { ...A, id: 'small', ram_mb: 8192 };
+  const tooExpensive = { ...A, id: 'expensive', price_paise_hr: 5000 };
+  const later = { ...A, id: 'later', availability: [{ start: T('11:30'), end: T('14:00') }] };
+  const available = { ...A, availability: subtractBusy(
+    [{ start: T('10:00'), end: T('13:00') }],
+    [{ start: T('10:30'), end: T('11:15') }],
+  ) };
+  const slot = nextBookableSlot([later, tooSmall, available, tooExpensive], req, T('09:00'));
+  assert.equal(slot.node.id, A.id);
+  assert.equal(slot.starts_at, T('11:15'));
+  assert.equal(slot.ends_at, T('12:15'));
+  assert.equal(slot.quoted_paise, A.price_paise_hr);
+  assert.equal(nextBookableSlot([tooSmall, tooExpensive], req, T('09:00')), null);
 });

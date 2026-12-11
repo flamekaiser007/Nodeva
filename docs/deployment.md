@@ -1,51 +1,27 @@
 # Deployment
 
-## What actually gets deployed, and what doesn't
+## Public deployment on Render
 
-Per `docs/architecture.md`'s own honest framing -- **identity and money are
-centralized, compute is not** -- exactly two things need real hosting:
-
-1. **Postgres** -- the one source of truth (identity, money, the search index).
-2. **The backend** -- a real, long-running process, not a serverless
-   function. It holds a persistent WebSocket connection open to every
-   online provider node (`backend/src/ws/protocol.js`'s whole design is
-   built around this); a platform that scales the backend to zero between
-   requests would drop every provider's connection.
-3. **The frontend** -- a static build (Vite/React). Can go anywhere that
-   serves static files.
-
-**What does NOT get centrally deployed: the worker.** That
-process runs on each provider's own machine, wherever their GPU physically
-lives -- deploying it centrally would defeat the entire point of a
-distributed-compute marketplace. See `docs/architecture.md`'s component
-diagram.
-
-## Render (this repo's `render.yaml`)
-
-Render was chosen because it supports a real long-lived Node process (not
-just serverless functions) and a managed Postgres in one place, with a
-free tier for trying this out.
+The Render Blueprint deploys one Node web service backed by your hosted PostgreSQL database. The service
+serves the React build, HTTP API, and worker WebSocket from a single HTTPS
+origin. Browser sign-in works with a first-party Secure HttpOnly cookie.
+Providers run their own workers and connect to the public `/worker` endpoint.
 
 ### One-time setup
 
-1. Push this repo to GitHub if you haven't already (`git push`).
-2. On [render.com](https://render.com), **New +** -> **Blueprint**, and
-   point it at this GitHub repo. Render reads `render.yaml` from the repo
-   root and provisions:
-   - `nodeva-postgres` (managed Postgres, free plan)
-   - `nodeva-backend` (a real Node web service -- runs migrations on every
-     deploy, then starts the server)
-   - `nodeva-frontend` (a static site build of the React app)
-3. **The backend's URL isn't known until after its first deploy.** Once
-   `nodeva-backend` finishes deploying, copy its real URL (something like
-   `https://nodeva-backend-xxxx.onrender.com`) and update
-   `render.yaml`'s `nodeva-frontend` service's `VITE_API_URL` to that exact
-   value, then commit and push -- this triggers a rebuild of the frontend
-   with the correct backend URL baked in. (Vite bakes `VITE_API_URL` into
-   the built JavaScript at *build* time, not runtime, so this can't be a
-   `fromService` reference the way `DATABASE_URL` is -- the backend has to
-   exist first.)
-4. Done. Visit the frontend's URL.
+1. Push the application code to GitHub and create a Render Blueprint from the
+   repository's `render.yaml`.
+2. Set `DATABASE_URL` in Render to the connection string for a dedicated NODEVA
+   database on your existing PostgreSQL host. The database role needs migration
+   permissions, and the database needs `pgcrypto`, `citext`, and `btree_gist`.
+3. Wait for the build and schema migrations to finish, then open the assigned
+   Render URL. Check `/health`, sign in and reload, and connect a provider over
+   `wss://<assigned-host>/worker`.
+4. If you add a custom domain, set `FRONTEND_URL` to its HTTPS origin so password
+   reset links and browser authentication use that address.
+
+An empty hosted database starts fresh. Local accounts, test records, development
+credentials, and LAN certificate keys stay on the development machine.
 
 ### What's deliberately NOT configured
 
@@ -60,20 +36,37 @@ free tier for trying this out.
   `observability/lokiSink.js`, `ws/clusterRelay.js`'s own comments) and can
   be added later as plain Render environment variables with no code
   change and no redeploy of anything but the one env var.
-- **No SMTP.** Password-reset emails go through the honest console
-  fallback (`auth/email.js`'s `ConsoleEmailSender`) -- they get logged,
-  not sent. Add `SMTP_HOST`/`PORT`/`USER`/`PASS` env vars for real email.
+- **No SMTP.** Password recovery is unavailable until `SMTP_HOST`,
+  `SMTP_PORT`, `SMTP_USER`, and `SMTP_PASS` are configured. With SMTP disabled,
+  reset requests return HTTP 503 before creating a token.
 
-### A real, non-obvious fix this deployment needed
+### HTTPS for local-network access
 
-`backend/src/db/pool.js` never enabled SSL for any connection -- fine for
-local dev and CI, both against a plaintext local Postgres, but Render's
-(and most managed Postgres providers') connections require it. `render.yaml`
-sets `PGSSL=true`, which `pool.js` now reads to enable
-`ssl: { rejectUnauthorized: false }` (encrypts the connection; does not
-pin the CA, since this process has no independent way to validate a
-managed host's certificate -- the same pragmatic tradeoff most
-"just give me DATABASE_URL" deploy guides for node-postgres make).
+Use a certificate trusted by the devices connecting to NODEVA. Its subject
+alternative names must include the hostname or LAN IP those devices use.
+Set `TLS_CERT_FILE` and `TLS_KEY_FILE` to absolute paths in both the backend
+and Vite environments. Keep the private key outside the repository. Set
+backend `FRONTEND_URL` to the HTTPS frontend URL and frontend `VITE_API_URL`
+to the HTTPS backend URL. Restart both servers. The worker connection URL
+then uses `wss://`. For a deployment with TLS termination at the reverse
+proxy, configure the public HTTPS URLs and let the proxy handle certificates.
+In production the API allows the origin in `FRONTEND_URL` by default. Set
+`CORS_ALLOWED_ORIGINS` to a comma-separated list if you serve multiple frontends.
+Browser sessions use an HttpOnly cookie. Host the frontend and API under the
+same site (for example, `app.example.com` and `api.example.com`) so browsers
+that block third-party cookies can still sign in. Set `VITE_API_URL` to the
+API origin when deploying the frontend. Command-line clients can keep using
+the bearer token returned by sign-in.
+
+### PostgreSQL TLS
+
+The Render blueprint sets `PGSSL=true` to encrypt the database connection
+and verify its certificate. If the database uses a private CA, provide its
+certificate with `PGSSL_CA_FILE`. Use a database hostname that matches the
+certificate. The loopback Compose database uses local connections.
+
+Set `REQUIRE_IMAGE_DIGESTS=true` after configuring your job templates to use
+approved `repository@sha256:...` references. The API then rejects mutable tags.
 
 ## For providers: running a worker against the deployed backend
 

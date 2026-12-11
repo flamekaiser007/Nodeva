@@ -91,6 +91,10 @@ def main(argv=None):
     args = parse_args(argv)
     logging.basicConfig(level=args.log_level, format="%(asctime)s %(levelname)s %(message)s")
 
+    if not Path(args.identity_path).expanduser().is_file():
+        log.error("No identity at %s. Use --identity-path with the key used for enrollment. "
+                  "For a new machine, run nodeva-identity first.", args.identity_path)
+        return 1
     link = build_link(args)
     log.info("starting worker for node %s -> %s", args.node_id, args.url)
 

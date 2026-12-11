@@ -22,14 +22,19 @@ export const MODES = {
   fastest:    { cost: 0.05, perf: 0.60, reliability: 0.20, latency: 0.15 },
 };
 
-export function feasible(node, req) {
+function meetsRequirements(node, req) {
   if (node.status !== 'online') return false;
   if (node.gpu_vram_mb < req.min_vram_mb) return false;
   if (node.cpu_cores  < req.min_cpu_cores) return false;
   if (node.ram_mb     < req.min_ram_mb) return false;
   if (req.max_price_paise_hr != null &&
       node.price_paise_hr > req.max_price_paise_hr) return false;
-  return coversWindow(node.availability ?? [], req.starts_at, req.ends_at);
+  return true;
+}
+
+export function feasible(node, req) {
+  return meetsRequirements(node, req) &&
+    coversWindow(node.availability ?? [], req.starts_at, req.ends_at);
 }
 
 // The node must offer ONE window fully containing the request. Stitching two
@@ -136,4 +141,29 @@ export function rank(nodes, req, mode = 'best_value') {
       };
     })
     .sort((a, b) => b.score - a.score);
+}
+
+/** Preserve the requested duration and use the selected ranking mode for ties. */
+export function nextBookableSlot(nodes, request, now) {
+  const duration = request.ends_at - request.starts_at;
+  const earliest = Math.max(request.starts_at, now + 60_000);
+  let nextStart = Infinity;
+  let matchingNodes = [];
+  for (const node of nodes) {
+    if (!meetsRequirements(node, request)) continue;
+    let nodeStart = Infinity;
+    for (const window of node.availability ?? []) {
+      const start = Math.max(window.start, earliest);
+      if (start + duration <= window.end) nodeStart = Math.min(nodeStart, start);
+    }
+    if (!Number.isFinite(nodeStart) || nodeStart > nextStart) continue;
+    if (nodeStart < nextStart) {
+      nextStart = nodeStart;
+      matchingNodes = [];
+    }
+    matchingNodes.push(node);
+  }
+  if (!matchingNodes.length) return null;
+  const slot = { starts_at: nextStart, ends_at: nextStart + duration };
+  return { ...rank(matchingNodes, { ...request, ...slot }, request.mode)[0], ...slot };
 }

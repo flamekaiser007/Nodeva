@@ -1,14 +1,27 @@
 import http from 'node:http';
+import https from 'node:https';
+import { readFileSync } from 'node:fs';
 import { createPool } from './db/pool.js';
 import { createApp, attachWebSocketServer } from './api/server.js';
-import { expireStaleHolds, reconcileExpiredMismatches } from './reservations/reconciler.js';
+import {
+  expireStaleHolds, reconcileExpiredMismatches, reconcileTerminalSlots, retryJobCancellations,
+} from './reservations/reconciler.js';
 import { processRefundRetries } from './payments/refunds.js';
 import { logger } from './observability/logger.js';
 import { refreshBacklogGauges } from './observability/backlog.js';
 
 const pool = createPool();
 const { app, hub, paymentGateway } = createApp(pool);
-const server = http.createServer(app);
+const { TLS_CERT_FILE, TLS_KEY_FILE } = process.env;
+if (Boolean(TLS_CERT_FILE) !== Boolean(TLS_KEY_FILE)) {
+  throw new Error('Set both TLS_CERT_FILE and TLS_KEY_FILE to enable HTTPS');
+}
+if (TLS_CERT_FILE && new URL(process.env.FRONTEND_URL ?? 'http://localhost:5173').protocol !== 'https:') {
+  throw new Error('Set FRONTEND_URL to your HTTPS frontend address when enabling TLS');
+}
+const server = TLS_CERT_FILE
+  ? https.createServer({ cert: readFileSync(TLS_CERT_FILE), key: readFileSync(TLS_KEY_FILE) }, app)
+  : http.createServer(app);
 attachWebSocketServer(server, hub);
 
 // Detect nodes that have gone dark without a clean disconnect (crash, network
@@ -35,6 +48,14 @@ setInterval(() => {
 setInterval(() => {
   reconcileExpiredMismatches(pool, hub).catch((e) => logger.error('mismatch reconciliation sweep failed', { error: e }));
 }, 60_000);
+
+setInterval(() => {
+  reconcileTerminalSlots(pool, hub).catch((e) => logger.error('terminal slot release sweep failed', { error: e }));
+}, 60_000);
+
+setInterval(() => {
+  retryJobCancellations(pool, hub).catch((error) => logger.error('job cancellation retry failed', { error }));
+}, 15_000);
 
 // Retries a compensating refund that failed on its first attempt (gateway
 // outage, network blip, rate limit) -- see payments/refunds.js. A no-op

@@ -1,0 +1,91 @@
+import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { afterEach, beforeEach, expect, test, vi } from 'vitest'
+import { api } from '../api'
+import MyReservations from './MyReservations'
+
+vi.mock('../api', () => ({
+  api: { myReservations: vi.fn(), getReservation: vi.fn(), cancelReservation: vi.fn() },
+}))
+
+const running = {
+  reservation_id: 'reservation-1',
+  gpu_model: 'RTX 4090',
+  status: 'running',
+  job_status: 'running',
+  has_job: true,
+  quoted_paise: 4200,
+  starts_at: '2035-01-01T12:00:00Z',
+  ends_at: '2035-01-01T13:00:00Z',
+}
+
+beforeEach(() => {
+  vi.resetAllMocks()
+  localStorage.clear()
+  api.myReservations.mockResolvedValue({ reservations: [running] })
+})
+
+afterEach(() => vi.restoreAllMocks())
+
+test('shows status and actions on the card and expands GPU and job details on demand', async () => {
+  api.getReservation.mockResolvedValue({
+    ...running, reserved_gpu_model: 'RTX 4090',
+    job: { job_id: 'job-1', status: 'running', gpu_attached: true, gpu_peak_memory_mib: 512 },
+  })
+  render(<MyReservations />)
+  expect(screen.queryByRole('heading', { name: 'RTX 4090' })).toBeNull()
+  fireEvent.click(screen.getByRole('button', { name: 'My Reservations' }))
+  expect(await screen.findByRole('heading', { name: 'RTX 4090' })).toBeInTheDocument()
+  expect(screen.getByText('In progress')).toBeInTheDocument()
+  expect(screen.getByText('Running')).toBeInTheDocument()
+  expect(screen.getByText('₹42.00')).toBeInTheDocument()
+  expect(screen.getByRole('button', { name: 'Cancel job' })).toBeEnabled()
+
+  fireEvent.click(screen.getByRole('button', { name: 'View job and GPU details' }))
+  expect(await screen.findByText('512 MiB')).toBeInTheDocument()
+  expect(screen.getByRole('heading', { name: 'GPU details' })).toBeInTheDocument()
+  expect(screen.getByText('job-1')).toBeInTheDocument()
+})
+
+test('keeps a verified reservation visible while cancellation is pending', async () => {
+  const verified = { ...running, verification_group_id: 'group-1' }
+  api.myReservations
+    .mockResolvedValueOnce({ reservations: [verified] })
+    .mockResolvedValue({ reservations: [{ ...verified, cancel_requested_at: '2035-01-01T12:01:00Z' }] })
+  api.cancelReservation.mockResolvedValue({ status: 'cancellation_requested' })
+  vi.spyOn(window, 'confirm').mockReturnValue(true)
+  render(<MyReservations />)
+  fireEvent.click(screen.getByRole('button', { name: 'My Reservations' }))
+  fireEvent.click(await screen.findByRole('button', { name: 'Cancel verified jobs' }))
+  await waitFor(() => expect(api.cancelReservation).toHaveBeenCalledWith(running.reservation_id))
+  expect(await screen.findByText('Cancellation pending')).toBeInTheDocument()
+  expect(screen.getByRole('button', { name: 'Cancellation requested' })).toBeDisabled()
+  expect(screen.queryByRole('button', { name: 'Hide from this browser' })).toBeNull()
+})
+
+test('puts active bookings first and shows logs in history', async () => {
+  const completed = { ...running, gpu_model: 'RTX 3090', reservation_id: 'finished', status: 'completed', job_status: 'succeeded' }
+  api.myReservations.mockResolvedValue({ reservations: [completed, running] })
+  api.getReservation.mockResolvedValue({
+    ...completed, job: { job_id: 'done', status: 'succeeded', stdout: 'Render finished', stderr: 'Test warning' },
+  })
+
+  render(<MyReservations defaultOpen />)
+  expect(await screen.findByRole('heading', { name: 'RTX 4090' })).toBeInTheDocument()
+  expect(screen.queryByRole('heading', { name: 'RTX 3090' })).toBeNull()
+  fireEvent.click(screen.getByRole('button', { name: /History 1/ }))
+  expect(screen.getByRole('heading', { name: 'RTX 3090' })).toBeInTheDocument()
+  expect(screen.queryByRole('button', { name: 'Cancel job' })).toBeNull()
+  fireEvent.click(screen.getByRole('button', { name: 'View job and GPU details' }))
+  expect(await screen.findByText('Job logs')).toBeInTheDocument()
+  expect(screen.getByText('Render finished')).toBeInTheDocument()
+  expect(screen.getByText('Test warning')).toBeInTheDocument()
+})
+
+test('can reopen a confirmed booking for job setup', async () => {
+  const booked = { ...running, status: 'confirmed', job_status: null, has_job: false }
+  api.myReservations.mockResolvedValue({ reservations: [booked] })
+  const openBooking = vi.fn()
+  render(<MyReservations defaultOpen onOpenBooking={openBooking} />)
+  fireEvent.click(await screen.findByRole('button', { name: 'Open job setup' }))
+  expect(openBooking).toHaveBeenCalledWith(booked)
+})

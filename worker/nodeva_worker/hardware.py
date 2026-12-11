@@ -24,8 +24,12 @@ CPU/RAM detection uses only the standard library for the same reason.
 
 import os
 import shutil
+import sys
 import subprocess
+from pathlib import Path
 from dataclasses import dataclass, asdict
+
+from .executor import docker_capacity
 
 # Queried in one call; order must match _parse_gpu_csv below.
 _GPU_FIELDS = [
@@ -43,6 +47,8 @@ class GpuInfo:
     temperature_c: int
     power_w: int
     driver_version: str
+    vendor: str = "nvidia"
+    runtime: str = "nvidia"
 
     def as_dict(self):
         return asdict(self)
@@ -79,15 +85,52 @@ def _parse_gpu_csv(line: str) -> GpuInfo:
 
 
 def detect_gpus(_runner=None) -> list[GpuInfo]:
-    runner = _runner or _run_nvidia_smi
-    out = runner()
-    gpus = []
-    for line in out.strip().splitlines():
-        if line.strip():
-            gpus.append(_parse_gpu_csv(line))
-    if not gpus:
-        raise NoGpu("nvidia-smi returned no devices")
-    return gpus
+    if _runner is not None:
+        out = _runner()
+        gpus = [_parse_gpu_csv(line) for line in out.strip().splitlines() if line.strip()]
+        if not gpus:
+            raise NoGpu("GPU query returned no devices")
+        return gpus
+    if sys.platform == "darwin":
+        raise NoGpu("NODEVA runs CPU-only containers on macOS")
+    try:
+        out = _run_nvidia_smi()
+        gpus = [_parse_gpu_csv(line) for line in out.strip().splitlines() if line.strip()]
+        if gpus:
+            return gpus
+    except NoGpu:
+        pass
+    # Linux DRM inventory supports AMD ROCm and discrete Intel devices.
+    # Their runtime device mappings are handled separately by executor.py.
+    devices = []
+    for device_dir in sorted(Path("/sys/class/drm").glob("card[0-9]*/device")):
+        try:
+            vendor_id = (device_dir / "vendor").read_text().strip().lower()
+            if vendor_id not in {"0x1002", "0x8086"}:
+                continue
+            vendor = "amd" if vendor_id == "0x1002" else "intel"
+            if not Path("/dev/dri").is_dir() or (vendor == "amd" and not Path("/dev/kfd").exists()):
+                continue
+            model_file = device_dir / "product_name"
+            model = model_file.read_text().strip() if model_file.exists() else vendor.upper() + " GPU"
+            total = _read_int_file(device_dir / "mem_info_vram_total")
+            used = _read_int_file(device_dir / "mem_info_vram_used")
+            # Shared-memory integrated GPUs cannot be safely sized as VRAM.
+            if total:
+                devices.append(GpuInfo(model, total // (1024 * 1024), used // (1024 * 1024),
+                                       None, None, None, "unknown", vendor, vendor))
+        except (OSError, ValueError):
+            continue
+    if devices:
+        return devices
+    raise NoGpu("no supported NVIDIA, AMD, or discrete Intel GPU runtime detected")
+
+
+def _read_int_file(path: Path) -> int:
+    try:
+        return int(path.read_text().strip())
+    except (OSError, ValueError):
+        return 0
 
 
 def _run_nvidia_smi() -> str:
@@ -123,6 +166,21 @@ def detect_ram_mb(_sysconf=None) -> int | None:
     returns None there rather than raising, since "we don't know" is an
     honest answer a CPU-only or misconfigured node can also legitimately
     give for cpu_cores above."""
+    if _sysconf is None and os.name == "nt":
+        try:
+            import ctypes
+            class MEMORYSTATUSEX(ctypes.Structure):
+                _fields_ = [("dwLength", ctypes.c_ulong), ("dwMemoryLoad", ctypes.c_ulong),
+                            ("ullTotalPhys", ctypes.c_ulonglong), ("ullAvailPhys", ctypes.c_ulonglong),
+                            ("ullTotalPageFile", ctypes.c_ulonglong), ("ullAvailPageFile", ctypes.c_ulonglong),
+                            ("ullTotalVirtual", ctypes.c_ulonglong), ("ullAvailVirtual", ctypes.c_ulonglong),
+                            ("ullAvailExtendedVirtual", ctypes.c_ulonglong)]
+            status = MEMORYSTATUSEX()
+            status.dwLength = ctypes.sizeof(status)
+            if ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(status)):
+                return int(status.ullTotalPhys // (1024 * 1024))
+        except (AttributeError, OSError):
+            return None
     sysconf = _sysconf or os.sysconf
     try:
         page_size = sysconf('SC_PAGE_SIZE')
@@ -148,20 +206,31 @@ def describe_this_machine() -> dict:
     provider no longer has to manually transcribe numbers `nvidia-smi` or
     `free` would tell them anyway.
 
-    GPU fields are None on a CPU-only node (NoGpu) or when nvidia-smi
-    itself isn't reachable -- exactly the same honest-unknown posture
-    detect_cpu_cores/detect_ram_mb already use, not a value of 0."""
+    CPU and RAM are always detected independently. GPU fields are None on a
+    CPU-only node or when a GPU query/driver fails; a GPU detection problem
+    must never prevent the machine from being listed as CPU capacity."""
+    capacity = job_capacity(detect_cpu_cores(), detect_ram_mb(), docker_capacity())
     try:
         gpu = detect_gpus()[0]
-        gpu_model, gpu_vram_gb = gpu.model, round(gpu.vram_total_mb / 1024)
-    except NoGpu:
+        gpu_model, gpu_vram_gb = gpu.model, gpu.vram_total_mb / 1024
+    except (NoGpu, OSError, ValueError):
         gpu_model, gpu_vram_gb = None, None
-    ram_mb = detect_ram_mb()
     return {
         "gpu_model": gpu_model,
         "gpu_vram_gb": gpu_vram_gb,
-        "cpu_cores": detect_cpu_cores(),
-        "ram_gb": round(ram_mb / 1024) if ram_mb else None,
+        "cpu_cores": capacity["cpu_cores"],
+        "ram_gb": capacity["ram_mb"] / 1024,
+    }
+
+
+def job_capacity(host_cpus, host_mb, daemon):
+    """Per-container ceilings. A missing Docker measurement offers no capacity."""
+    docker_cpus, docker_mb = daemon
+    if not docker_cpus or not docker_mb:
+        return {"cpu_cores": 0, "ram_mb": 0}
+    return {
+        "cpu_cores": min(host_cpus, docker_cpus) if host_cpus is not None else docker_cpus,
+        "ram_mb": min(offerable_memory_mb(host_mb), docker_mb) if host_mb is not None else docker_mb,
     }
 
 

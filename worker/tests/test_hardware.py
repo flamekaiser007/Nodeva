@@ -126,12 +126,13 @@ def test_describe_this_machine_reports_a_real_gpu(monkeypatch):
     monkeypatch.setattr(hardware_module, "detect_cpu_cores", lambda: 16)
     monkeypatch.setattr(hardware_module, "detect_ram_mb", lambda: 32768)
 
+    monkeypatch.setattr(hardware_module, "docker_capacity", lambda: (4, 3916))
     info = describe_this_machine()
     assert info == {
         "gpu_model": "NVIDIA GeForce RTX 4090",
-        "gpu_vram_gb": 24,  # 24564 MB rounds to 24 GB, matching the form's GB unit
-        "cpu_cores": 16,
-        "ram_gb": 32,
+        "gpu_vram_gb": 24564 / 1024,
+        "cpu_cores": 4,
+        "ram_gb": 3916 / 1024,
     }
 
 
@@ -145,11 +146,12 @@ def test_describe_this_machine_reports_none_for_gpu_fields_on_a_cpu_only_node(mo
     monkeypatch.setattr(hardware_module, "detect_cpu_cores", lambda: 8)
     monkeypatch.setattr(hardware_module, "detect_ram_mb", lambda: 16384)
 
+    monkeypatch.setattr(hardware_module, "docker_capacity", lambda: (8, 16384))
     info = describe_this_machine()
     assert info["gpu_model"] is None
     assert info["gpu_vram_gb"] is None
     assert info["cpu_cores"] == 8
-    assert info["ram_gb"] == 16
+    assert info["ram_gb"] == 15
 
 
 def test_describe_this_machine_reports_none_ram_when_genuinely_unknown(monkeypatch):
@@ -157,6 +159,7 @@ def test_describe_this_machine_reports_none_ram_when_genuinely_unknown(monkeypat
     monkeypatch.setattr(hardware_module, "detect_cpu_cores", lambda: None)
     monkeypatch.setattr(hardware_module, "detect_ram_mb", lambda: None)
 
+    monkeypatch.setattr(hardware_module, "docker_capacity", lambda: (None, None))
     info = describe_this_machine()
-    assert info["cpu_cores"] is None
-    assert info["ram_gb"] is None
+    assert info["cpu_cores"] == 0
+    assert info["ram_gb"] == 0

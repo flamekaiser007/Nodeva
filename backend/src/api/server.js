@@ -7,20 +7,22 @@
 
 import express from 'express';
 import cors from 'cors';
+import { resolve } from 'node:path';
 import { WebSocketServer } from 'ws';
 import crypto from 'node:crypto';
 import { Hub, NodeOffline, NodeRefused, NodeTimeout } from '../ws/hub.js';
 import { attachClusterRelay } from '../ws/clusterRelay.js';
 import { admitReceipt } from '../lib/verify.js';
 import { searchCandidates, browseCatalogue } from '../marketplace/nodeStore.js';
-import { rank } from '../marketplace/scheduler.js';
+import { rentableResources } from '../marketplace/capacity.js';
+import { nextBookableSlot, rank, subtractBusy } from '../marketplace/scheduler.js';
 import { quote, split, meteredCharge } from '../payments/settle.js';
 import { S, canTransition, SETTLEMENT } from '../reservations/machine.js';
 import { expireStaleHolds } from '../reservations/reconciler.js';
 import { reputationEffect } from '../providers/reputation.js';
 import { hashPassword, verifyPassword } from '../auth/password.js';
 import { requireJwtSecret, requireJwtVerificationSecrets, signSession } from '../auth/jwt.js';
-import { requireAuth } from '../auth/middleware.js';
+import { requireAuth, SESSION_COOKIE } from '../auth/middleware.js';
 import { requireAdminToken } from '../auth/adminToken.js';
 import { generateResetToken, hashResetToken } from '../auth/passwordReset.js';
 import { rateLimit } from '../auth/rateLimit.js';
@@ -53,13 +55,12 @@ const TERMINAL_JOB_STATUSES = new Set(
 const DUMMY_HASH_FOR_TIMING_SAFETY =
   '$2b$12$S166KyDHkghng0qE2TtfReFNZp3CAGlX/iFL1s1XgwlQrPyOrKtZi';
 
-export function createApp(pool, { paymentGateway, emailSender } = {}) {
+export function createApp(pool, { paymentGateway, emailSender: mailer = createEmailSenderFromEnv(), supportEmail = process.env.SUPPORT_EMAIL } = {}) {
   const app = express();
   const jwtSecret = requireJwtSecret();
   // Signing always uses the single current secret (jwtSecret, above);
   // verifying accepts it plus JWT_SECRET_PREVIOUS -- see jwt.js's own
   // comment on why rotation is asymmetric between the two.
-  const auth = requireAuth(requireJwtVerificationSecrets());
 
   // Rate limits for the three auth endpoints exposed to abuse before a
   // session even exists (see auth/rateLimit.js for the honest per-process
@@ -75,6 +76,9 @@ export function createApp(pool, { paymentGateway, emailSender } = {}) {
   });
   const forgotPasswordLimiter = rateLimit({
     windowMs: 15 * 60_000, max: 10, keyFn: (req) => `forgot-password:${req.ip}`,
+  });
+  const resetPasswordLimiter = rateLimit({
+    windowMs: 15 * 60_000, max: 30, keyFn: (req) => `reset-password:${req.ip}`,
   });
   // /search is unauthenticated (no session to key on, and it must stay
   // usable before signup) -- by IP, generous enough for real browsing
@@ -98,20 +102,47 @@ export function createApp(pool, { paymentGateway, emailSender } = {}) {
   // `gateway` variable used elsewhere for the internal 'gateway_clearing'
   // LEDGER ACCOUNT -- same word, two different things, kept apart on purpose.
   const razorpay = paymentGateway ?? createGatewayFromEnv();
-  // Same injectable/env-default pattern; falls back to ConsoleEmailSender
-  // (logs the reset link instead of emailing it) when no SMTP is configured.
-  // Named `mailer`, not `email` -- the forgot-password handler below also
-  // destructures `email` from the request body, and shadowing this sender
-  // instance with that string was a real bug caught before it shipped:
-  // email.send(...) would have called .send() on a plain string address.
-  const mailer = emailSender ?? createEmailSenderFromEnv();
   // Where a password-reset link should point. Defaults to the Vite dev
   // server's own origin so the flow works out of the box in local dev.
-  const frontendUrl = process.env.FRONTEND_URL ?? 'http://localhost:5173';
-  // Dev-permissive CORS: the frontend runs on a different origin (Vite's
-  // dev server). Not something to carry into a real deployment unchanged --
-  // production should allow-list the actual frontend origin, not '*'.
-  app.use(cors());
+  const frontendUrl = process.env.FRONTEND_URL ?? process.env.RENDER_EXTERNAL_URL ?? 'http://localhost:5173';
+  const allowedOrigins = process.env.CORS_ALLOWED_ORIGINS?.split(',').map((origin) => origin.trim()).filter(Boolean);
+  const production = process.env.NODE_ENV === 'production';
+  const frontendOrigin = new URL(frontendUrl).origin;
+  const isBrowserOrigin = (origin, req) => {
+    if (!origin) return false;
+    if (allowedOrigins?.length) return allowedOrigins.includes(origin);
+    if (origin === frontendOrigin) return true;
+    if (production) return false;
+    try {
+      const url = new URL(origin);
+      return url.hostname === req.hostname && url.port === '5173' && ['http:', 'https:'].includes(url.protocol);
+    } catch { return false; }
+  };
+  const auth = requireAuth(requireJwtVerificationSecrets(), pool, isBrowserOrigin);
+  app.use(cors((req, callback) => callback(null, {
+    origin: isBrowserOrigin(req.get('origin'), req), credentials: true,
+  })));
+  const cookieOptions = (req) => ({
+    httpOnly: true, secure: production || req.secure,
+    sameSite: production && !process.env.NODEVA_STATIC_DIR ? 'none' : 'lax', path: '/',
+  });
+  const browserSession = (req, res, next) => {
+    res.set('Cache-Control', 'no-store');
+    const origin = req.get('origin');
+    const browserRequest = origin || req.get('sec-fetch-site');
+    if (browserRequest && (!isBrowserOrigin(origin, req) || req.get('x-nodeva-session') !== 'cookie')) {
+      return res.status(403).json({ error: 'untrusted_origin' });
+    }
+    if (req.get('x-nodeva-session') === 'cookie' && !isBrowserOrigin(origin, req)) {
+      return res.status(403).json({ error: 'untrusted_origin' });
+    }
+    next();
+  };
+  const sendSession = (req, res, token, user, status = 200) => {
+    if (req.get('x-nodeva-session') !== 'cookie') return res.status(status).json({ token, user });
+    res.cookie(SESSION_COOKIE, token, { ...cookieOptions(req), maxAge: 8 * 60 * 60_000 });
+    return res.status(status).json({ user });
+  };
   // A request id lets every log line touched while handling ONE request be
   // grepped/joined together after the fact -- without this, two concurrent
   // requests' log lines interleave with no way to tell which line belongs
@@ -143,13 +174,18 @@ export function createApp(pool, { paymentGateway, emailSender } = {}) {
   // within 15s of a node reconnecting.
   const heartbeats = new Map(); // node_id -> { gpu, live_reservations, received_at }
 
+  function gpuPeak(value) {
+    return Number.isInteger(value) && value >= 0 && value <= 2147483647 ? value : null;
+  }
+
   const rawHub = new Hub({
     lookupPublicKey: async (nodeId) => {
       const { rows } = await pool.query(
-        'SELECT public_key FROM compute_nodes WHERE node_id = $1', [nodeId]);
+        "SELECT public_key FROM compute_nodes WHERE node_id = $1 AND status <> 'draining'", [nodeId]);
       return rows[0]?.public_key ?? null;
     },
     onPresence: async (nodeId, online) => {
+      heartbeats.delete(nodeId);
       // AND status <> 'draining' -- a real, live-caught bug: without this
       // guard, a retired node's own worker reconnecting (or even just its
       // existing connection dropping and picking back up) unconditionally
@@ -171,6 +207,9 @@ export function createApp(pool, { paymentGateway, emailSender } = {}) {
       // without it there is no live data to show, only last_seen_at.
       heartbeats.set(nodeId, {
         gpu: msg.gpu ?? null,
+        job_capacity: msg.job_capacity ?? null,
+        docker_reachable: typeof msg.docker_reachable === 'boolean' ? msg.docker_reachable : null,
+        readiness_test: msg.readiness_test ?? null,
         cpu_cores: msg.cpu_cores ?? null,
         ram_mb: msg.ram_mb ?? null,
         live_reservations: msg.live_reservations ?? null,
@@ -178,6 +217,37 @@ export function createApp(pool, { paymentGateway, emailSender } = {}) {
       });
       pool.query('UPDATE compute_nodes SET last_seen_at = now() WHERE node_id = $1',
         [nodeId]).catch(() => {});
+    },
+    onJobGpuMetrics: async (nodeId, msg) => {
+      const peak = gpuPeak(msg.gpu_peak_memory_mib);
+      if (peak === null) return;
+      try {
+        await pool.query(
+          `UPDATE jobs SET gpu_peak_memory_mib=GREATEST(gpu_peak_memory_mib,$2)
+            WHERE job_id=$1 AND gpu_requested AND status IN ('starting','running')
+              AND EXISTS (SELECT 1 FROM reservations r WHERE r.reservation_id=jobs.reservation_id AND r.node_id=$3)`,
+          [msg.job_id, peak, nodeId]);
+      } catch (error) {
+        logger.error('failed to record job GPU memory', { job_id: msg.job_id, error });
+      }
+    },
+    onJobStarted: async (nodeId, msg) => {
+      // The worker emits this only after Docker successfully starts the
+      // container with its requested device access. Persist it so the renter
+      // can see GPU attachment continuously through GET /jobs/:id polling.
+      try {
+        await pool.query(
+          `UPDATE jobs
+              SET gpu_attached=$2, gpu_model=$3,
+                  gpu_attached_at=CASE WHEN $2 THEN now() ELSE NULL END
+            WHERE job_id=$1 AND gpu_requested AND EXISTS (
+              SELECT 1 FROM reservations r
+               WHERE r.reservation_id=jobs.reservation_id AND r.node_id=$4
+            )`,
+          [msg.job_id, msg.gpu_attached === true, msg.gpu_model ?? null, nodeId]);
+      } catch (error) {
+        logger.error('failed to record worker GPU attachment', { job_id: msg.job_id, node_id: nodeId, error });
+      }
     },
     // Arrives asynchronously, any time after JOB_ACCEPTED -- possibly hours
     // later for a real workload. Maps the executor's outcome to a reservation
@@ -195,10 +265,17 @@ export function createApp(pool, { paymentGateway, emailSender } = {}) {
         });
         const { rows } = await pool.query(
           `UPDATE jobs SET status=$2, exit_code=$3, compute_seconds=$4,
-                  stdout=$5, stderr=$6, completed_at=now(), result_hash=$7
-             WHERE job_id=$1 RETURNING reservation_id, verification_group_id`,
+                  stdout=$5, stderr=$6, completed_at=now(), result_hash=$7,
+                  gpu_attached=gpu_attached OR (gpu_requested AND $9),
+                  gpu_attached_at=COALESCE(gpu_attached_at, CASE WHEN gpu_requested AND $9 THEN now() END),
+                  gpu_model=COALESCE(gpu_model, CASE WHEN gpu_requested AND $9 THEN $10 END),
+                  gpu_peak_memory_mib=GREATEST(gpu_peak_memory_mib, CASE WHEN gpu_requested AND $9 THEN $11::integer END)
+             WHERE job_id=$1 AND status IN ('starting','running')
+               AND EXISTS (SELECT 1 FROM reservations r WHERE r.reservation_id=jobs.reservation_id AND r.node_id=$8)
+             RETURNING reservation_id, verification_group_id`,
           [msg.job_id, mapJobStatus(msg.status), msg.exit_code,
-           Math.round(msg.duration_seconds ?? 0), msg.stdout ?? null, msg.stderr ?? null, resultHash]);
+           Math.round(msg.duration_seconds ?? 0), msg.stdout ?? null, msg.stderr ?? null, resultHash, nodeId,
+           msg.gpu_attached === true, msg.gpu_model ?? null, gpuPeak(msg.gpu_peak_memory_mib)]);
         const jobRow = rows[0];
         if (!jobRow) {
           logger.error('JOB_RESULT for unknown job', { job_id: msg.job_id, node_id: nodeId });
@@ -218,6 +295,17 @@ export function createApp(pool, { paymentGateway, emailSender } = {}) {
             logger.error('settlement failed', {
               reservation_id: jobRow.reservation_id, job_id: msg.job_id, error: result.error,
             });
+          } else if (outcome !== S.COMPLETED) {
+            // Refunds and metered failures free the unused part of a slot.
+            // Tell the node now; the periodic terminal-slot sweep is the
+            // backstop if this release message is lost.
+            try {
+              await hub.releaseReservation(nodeId, jobRow.reservation_id);
+            } catch (error) {
+              logger.warn('could not release terminal worker slot; reconciliation will retry', {
+                reservation_id: jobRow.reservation_id, job_id: msg.job_id, error,
+              });
+            }
           }
           return;
         }
@@ -234,7 +322,7 @@ export function createApp(pool, { paymentGateway, emailSender } = {}) {
         if (groupCountRows[0].n >= 3) {
           await resolveDisputeTiebreaker(pool, razorpay, jobRow.verification_group_id);
         } else {
-          await settleVerificationGroup(pool, razorpay, jobRow.verification_group_id);
+          await settleVerificationGroup(pool, razorpay, jobRow.verification_group_id, hub);
         }
       } catch (e) {
         // Money must not silently fail to settle. This is exactly the class
@@ -250,11 +338,78 @@ export function createApp(pool, { paymentGateway, emailSender } = {}) {
   // existing test and the single-instance deployment this MVP actually
   // runs today. See that module's file header for what this closes and why
   // it's off by default.
+  rawHub.getHeartbeat = (nodeId) => heartbeats.get(nodeId) ?? null;
   const hub = attachClusterRelay(rawHub, { redisUrl: process.env.REDIS_URL });
+
+  async function readHeartbeat(nodeId) {
+    try {
+      return await hub.getHeartbeat(nodeId);
+    } catch (error) {
+      if (error instanceof NodeOffline || error instanceof NodeTimeout) return null;
+      throw error;
+    }
+  }
+
+  async function jobWithTelemetry(job, nodeId) {
+    if (!job || !['starting', 'running'].includes(job.status)) return job;
+    const heartbeat = await readHeartbeat(nodeId);
+    return {
+      ...job,
+      gpu_telemetry: heartbeat?.gpu ?? null,
+      gpu_telemetry_age_ms: heartbeat ? Date.now() - heartbeat.received_at : null,
+    };
+  }
+
+  async function liveResources(node) {
+    const hb = await readHeartbeat(node.id ?? node.node_id);
+    return { ...node, ...rentableResources(node, hb) };
+  }
+
+  async function rentableNodes(nodes) {
+    const measured = await Promise.all(nodes.map(liveResources));
+    return measured.filter((n) => n.cpu_cores > 0 && n.ram_mb > 0);
+  }
+
+  async function nodeJobLimits(nodeId, useGpu) {
+    const { rows } = await pool.query(
+      'SELECT node_id, cpu_cores, ram_mb, gpu_model, gpu_vram_mb FROM compute_nodes WHERE node_id=$1',
+      [nodeId]);
+    const node = await liveResources(rows[0]);
+    if (!node.cpu_cores || !node.ram_mb) throw new NodeRefused('worker_capacity_unavailable');
+    if (useGpu && !node.gpu_available) throw new NodeRefused('gpu_unavailable_on_node');
+    return { memoryMb: node.ram_mb, cpus: node.cpu_cores };
+  }
+
+  const questionLimiter = rateLimit({ windowMs: 15 * 60_000, max: 5, keyFn: (req) => `support:${req.ip}` });
+
+  app.post('/support/questions', questionLimiter, async (req, res) => {
+    const { email, question } = req.body ?? {};
+    const replyTo = typeof email === 'string' ? email.trim() : '';
+    const text = typeof question === 'string' ? question.trim() : '';
+    const isEmail = (value) => value.length <= 254 && /^[^\s@<>,;]+@[^\s@<>,;]+\.[^\s@<>,;]+$/.test(value);
+    if (!isEmail(replyTo) || text.length < 10 || text.length > 2000) {
+      return res.status(400).json({ error: 'invalid_question' });
+    }
+    const recipient = supportEmail?.trim() ?? '';
+    if (!isEmail(recipient) || !mailer) {
+      return res.status(503).json({ error: 'support_email_unavailable' });
+    }
+    try {
+      const result = await mailer.send({
+        to: recipient, replyTo, subject: 'Question from NODEVA FAQ',
+        text: `Reply email: ${replyTo}\n\n${text}`,
+      });
+      if (!result?.accepted?.length) throw new Error('SMTP did not accept the support message');
+      res.status(201).json({ sent: true });
+    } catch (error) {
+      logger.warn('support question delivery failed', { code: error.code });
+      res.status(502).json({ error: 'question_delivery_failed' });
+    }
+  });
 
   // --- auth ------------------------------------------------------------
 
-  app.post('/auth/signup', signupLimiter, async (req, res, next) => {
+  app.post('/auth/signup', browserSession, signupLimiter, async (req, res, next) => {
     try {
       const { email, password, display_name } = req.body;
       if (!email || !password || !display_name) {
@@ -272,9 +427,7 @@ export function createApp(pool, { paymentGateway, emailSender } = {}) {
         [email, hash, display_name]);
       const user = rows[0];
       const token = signSession(jwtSecret, { userId: user.user_id, email: user.email });
-      res.status(201).json({
-        token, user: { id: user.user_id, email: user.email, display_name: user.display_name },
-      });
+      sendSession(req, res, token, { id: user.user_id, email: user.email, display_name: user.display_name }, 201);
     } catch (e) {
       // Unique violation on email -- don't reveal via a different status code
       // whether an email is registered beyond what "signup failed" already
@@ -286,11 +439,11 @@ export function createApp(pool, { paymentGateway, emailSender } = {}) {
     }
   });
 
-  app.post('/auth/login', loginLimiterByIp, loginLimiterByEmail, async (req, res, next) => {
+  app.post('/auth/login', browserSession, loginLimiterByIp, loginLimiterByEmail, async (req, res, next) => {
     try {
       const { email, password } = req.body;
       const { rows } = await pool.query(
-        'SELECT user_id, email, display_name, password_hash, account_status FROM users WHERE email = $1',
+        'SELECT user_id, email, display_name, password_hash, account_status, session_version FROM users WHERE email = $1',
         [email]);
       const user = rows[0];
       // Constant-shape response whether the email exists or the password is
@@ -306,10 +459,24 @@ export function createApp(pool, { paymentGateway, emailSender } = {}) {
       if (user.account_status !== 'active') {
         return res.status(403).json({ error: `account is ${user.account_status}` });
       }
-      const token = signSession(jwtSecret, { userId: user.user_id, email: user.email });
-      res.json({
-        token, user: { id: user.user_id, email: user.email, display_name: user.display_name },
-      });
+      const token = signSession(jwtSecret, { userId: user.user_id, email: user.email, sessionVersion: user.session_version });
+      sendSession(req, res, token, { id: user.user_id, email: user.email, display_name: user.display_name });
+    } catch (e) { next(e); }
+  });
+
+  app.get('/auth/session', (_req, res, next) => { res.set('Cache-Control', 'no-store'); next(); }, auth, async (req, res, next) => {
+    try {
+      const { rows: [user] } = await pool.query('SELECT user_id AS id, email, display_name FROM users WHERE user_id=$1', [req.userId]);
+      res.json({ user });
+    } catch (e) { next(e); }
+  });
+
+  app.post('/auth/logout', auth, async (req, res, next) => {
+    try {
+      await pool.query('DELETE FROM revoked_sessions WHERE expires_at <= now()');
+      await pool.query(`INSERT INTO revoked_sessions (token_hash, expires_at)
+        VALUES ($1, to_timestamp($2)) ON CONFLICT DO NOTHING`, [req.sessionTokenHash, req.sessionExpiresAt]);
+      res.clearCookie(SESSION_COOKIE, cookieOptions(req)).sendStatus(204);
     } catch (e) { next(e); }
   });
 
@@ -319,6 +486,7 @@ export function createApp(pool, { paymentGateway, emailSender } = {}) {
   // endpoint that says "no account with that email" is a very convenient
   // oracle for finding out who has an account here.
   app.post('/auth/forgot-password', forgotPasswordLimiter, async (req, res, next) => {
+    if (!mailer) return res.status(503).json({ error: 'password_reset_unavailable' });
     const GENERIC_RESPONSE = { message: 'If an account exists for that email, a reset link has been sent.' };
     try {
       const { email } = req.body;
@@ -328,7 +496,7 @@ export function createApp(pool, { paymentGateway, emailSender } = {}) {
         const { token, tokenHash, expiresAt } = generateResetToken();
         // Invalidate any earlier outstanding token for this user first --
         // only the most recently requested reset link should ever work, so
-        // an old email sitting in an inbox (or a mail server's logs) cannot
+        // an old email sitting in an inbox cannot
         // be used after the user has already asked for a newer one.
         await pool.query(
           "UPDATE password_reset_tokens SET used_at = now() WHERE user_id = $1 AND used_at IS NULL",
@@ -340,13 +508,13 @@ export function createApp(pool, { paymentGateway, emailSender } = {}) {
         await mailer.send({
           to: email,
           subject: 'Reset your NODEVA password', text: resetPasswordEmailBody(resetUrl),
-        }).catch((e) => logger.error('failed to send password reset email', { error: e }));
+        }).catch(() => logger.error('failed to send password reset email'));
       }
       res.json(GENERIC_RESPONSE);
     } catch (e) { next(e); }
   });
 
-  app.post('/auth/reset-password', async (req, res, next) => {
+  app.post('/auth/reset-password', resetPasswordLimiter, async (req, res, next) => {
     try {
       const { token, new_password } = req.body;
       if (!token || !new_password) {
@@ -370,8 +538,13 @@ export function createApp(pool, { paymentGateway, emailSender } = {}) {
         return res.status(400).json({ error: e.message });
       }
 
-      await pool.query('UPDATE users SET password_hash = $1 WHERE user_id = $2', [hash, resetRow.user_id]);
-      await pool.query('UPDATE password_reset_tokens SET used_at = now() WHERE token_id = $1', [resetRow.token_id]);
+      const result = await pool.query(`WITH consumed AS (
+        UPDATE password_reset_tokens SET used_at=now()
+         WHERE token_id=$2 AND used_at IS NULL AND expires_at > now()
+         RETURNING user_id
+      ) UPDATE users SET password_hash=$1, session_version=session_version+1
+         WHERE user_id IN (SELECT user_id FROM consumed)`, [hash, resetRow.token_id]);
+      if (!result.rowCount) return res.status(400).json({ error: 'invalid_or_expired_token' });
       res.json({ message: 'password updated' });
     } catch (e) { next(e); }
   });
@@ -416,24 +589,60 @@ export function createApp(pool, { paymentGateway, emailSender } = {}) {
 
       const nodesResult = await pool.query(
         `SELECT node_id, gpu_model, gpu_vram_mb, cpu_cores, ram_mb, price_paise_hr,
-                status, cuda_version, last_seen_at, created_at
+                status, cuda_version, last_seen_at, created_at, encode(public_key, 'hex') AS public_key_hex
            FROM compute_nodes
           WHERE provider_id = $1 AND status <> 'draining'
           ORDER BY created_at DESC`,
         [provider.provider_id]);
-      const nodes = nodesResult.rows.map((n) => {
-        const hb = heartbeats.get(n.node_id);
+      const nodeIds = nodesResult.rows.map((n) => n.node_id);
+      const [availabilityResult, bookedResult] = nodeIds.length ? await Promise.all([
+        pool.query(
+          `SELECT node_id, window_start, window_end FROM node_availability
+            WHERE node_id = ANY($1::uuid[]) AND window_end >= now()
+            ORDER BY window_start`, [nodeIds]),
+        pool.query(
+          `SELECT reservation_id, node_id, lower(slot) AS starts_at, upper(slot) AS ends_at, status
+             FROM reservations
+            WHERE node_id = ANY($1::uuid[])
+              AND status IN ('held','confirmed','running','completed')
+              AND upper(slot) >= now()
+            ORDER BY lower(slot)`, [nodeIds]),
+      ]) : [{ rows: [] }, { rows: [] }];
+      const availabilityByNode = new Map();
+      for (const window of availabilityResult.rows) {
+        const list = availabilityByNode.get(window.node_id) ?? [];
+        list.push({ start: window.window_start.getTime(), end: window.window_end.getTime() });
+        availabilityByNode.set(window.node_id, list);
+      }
+      const bookingsByNode = new Map();
+      for (const booking of bookedResult.rows) {
+        const list = bookingsByNode.get(booking.node_id) ?? [];
+        list.push({
+          reservation_id: booking.reservation_id,
+          start: booking.starts_at.getTime(), end: booking.ends_at.getTime(), status: booking.status,
+        });
+        bookingsByNode.set(booking.node_id, list);
+      }
+      const nodes = await Promise.all(nodesResult.rows.map(async (n) => {
+        const online = hub.isOnline(n.node_id);
+        const hb = online ? await readHeartbeat(n.node_id) : null;
+        const availability = availabilityByNode.get(n.node_id) ?? [];
+        const bookings = bookingsByNode.get(n.node_id) ?? [];
+        const hasOpenWindow = subtractBusy(availability, bookings)
+          .some(({ start, end }) => end > Math.max(start, Date.now() + 60_000));
         // hub.isOnline() reflects the live socket right now; n.status is the
         // last presence event Postgres was told about. They can disagree for
         // an instant around a reconnect -- report both rather than picking
         // one and hiding a real transient state from the person watching it.
         return {
           ...n,
-          online: hub.isOnline(n.node_id),
+          online,
+          rentable: online ? rentableResources(n, hb) : null,
           heartbeat: hb ? { ...hb, age_ms: Date.now() - hb.received_at } : null,
           hardware_mismatch: checkHardwareMismatch(n, hb),
+          availability, bookings, has_open_window: hasOpenWindow,
         };
-      });
+      }));
 
       // Buckets computed in one query rather than four round trips. FILTER
       // is the readable way to express "same aggregate, different WHERE" in
@@ -528,24 +737,22 @@ export function createApp(pool, { paymentGateway, emailSender } = {}) {
       }
       const { public_key_hex, gpu_model, gpu_vram_mb,
               cpu_cores, ram_mb, price_paise_hr, cuda_version } = req.body;
-      const pub = Buffer.from(public_key_hex, 'hex');
-      if (pub.length !== 32) {
+      const gpuModel = gpu_model || null;
+      const gpuVramMb = gpuModel ? Number(gpu_vram_mb) : 0;
+      if (typeof public_key_hex !== 'string' || !/^[0-9a-f]{64}$/i.test(public_key_hex)) {
         return res.status(400).json({ error: 'public_key_hex must decode to 32 bytes' });
       }
-      // Every one of these columns has its own CHECK (... > 0) (migrations/
-      // 001_init.sql) -- validated here, per-field, so the error actually
-      // says which one is wrong, rather than letting Postgres reject the
-      // INSERT and leaking a raw constraint-violation message. Real,
-      // live-caught case: a CPU-only machine's hardware.py detection
-      // correctly reports gpu_vram_gb: null (no discrete GPU, e.g. Apple
-      // Silicon), which the enrollment form left as 0 when typed in --
-      // and 0 is exactly as invalid as a negative number here, since this
-      // is a GPU marketplace and a "0 VRAM GPU" is not a real listing.
-      const positiveFields = { gpu_vram_mb, cpu_cores, ram_mb, price_paise_hr };
+      const pub = Buffer.from(public_key_hex, 'hex');
+      // GPU is optional: CPU-only workers are useful compute nodes too.
+      // Specs remain positive for the actual CPU, RAM, and price fields.
+      const positiveFields = { cpu_cores, ram_mb, price_paise_hr };
       for (const [field, value] of Object.entries(positiveFields)) {
         if (!(Number(value) > 0)) {
           return res.status(400).json({ error: `${field} must be greater than 0` });
         }
+      }
+      if (gpuModel && !(gpuVramMb > 0)) {
+        return res.status(400).json({ error: 'gpu_vram_mb must be greater than 0 when a GPU is listed' });
       }
 
       // compute_nodes.public_key is UNIQUE, and a real, live-caught gap
@@ -571,8 +778,8 @@ export function createApp(pool, { paymentGateway, emailSender } = {}) {
         }
         if (conflict.status !== 'draining') {
           return res.status(409).json({
-            error: 'you already have an active listing with this public key -- ' +
-              'retire it first (POST /nodes/:id/retire) if you want to replace it',
+            node_id: conflict.node_id,
+            error: 'This identity already has a listing. Use its reconnect command in My Machines.',
           });
         }
         await pool.query(
@@ -580,7 +787,7 @@ export function createApp(pool, { paymentGateway, emailSender } = {}) {
               SET gpu_model = $2, gpu_vram_mb = $3, cpu_cores = $4, ram_mb = $5,
                   price_paise_hr = $6, cuda_version = $7, status = 'enrolling'
             WHERE node_id = $1`,
-          [conflict.node_id, gpu_model, gpu_vram_mb, cpu_cores, ram_mb,
+          [conflict.node_id, gpuModel, gpuVramMb, cpu_cores, ram_mb,
            price_paise_hr, cuda_version ?? null]);
         return res.status(200).json({ node_id: conflict.node_id, reactivated: true });
       }
@@ -590,7 +797,7 @@ export function createApp(pool, { paymentGateway, emailSender } = {}) {
            (provider_id, public_key, gpu_model, gpu_vram_mb, cpu_cores, ram_mb,
             price_paise_hr, cuda_version)
          VALUES ($1,$2,$3,$4,$5,$6,$7,$8) RETURNING node_id`,
-        [providerRow.rows[0].provider_id, pub, gpu_model, gpu_vram_mb, cpu_cores, ram_mb,
+        [providerRow.rows[0].provider_id, pub, gpuModel, gpuVramMb, cpu_cores, ram_mb,
          price_paise_hr, cuda_version ?? null]);
       res.status(201).json({ node_id: rows[0].node_id });
     } catch (e) {
@@ -603,6 +810,28 @@ export function createApp(pool, { paymentGateway, emailSender } = {}) {
         return res.status(409).json({ error: 'a node with this public key is already enrolled' });
       }
       next(e);
+    }
+  });
+
+  app.post('/nodes/:id/readiness-test', auth, async (req, res, next) => {
+    try {
+      const { rows } = await pool.query(
+        `SELECT 1 FROM compute_nodes n JOIN providers p USING (provider_id)
+          WHERE n.node_id=$1 AND p.user_id=$2 AND n.status <> 'draining'`,
+        [req.params.id, req.userId]);
+      if (!rows.length) return res.status(404).json({ error: 'not_found' });
+
+      const heartbeat = await readHeartbeat(req.params.id);
+      if (!hub.isOnline(req.params.id)) return res.status(409).json({ error: 'node_offline' });
+      if (heartbeat?.docker_reachable !== true) {
+        return res.status(409).json({ error: 'readiness_unavailable' });
+      }
+      res.status(202).json(await hub.requestReadinessTest(req.params.id));
+    } catch (error) {
+      if (error instanceof NodeRefused) return res.status(409).json({ error: error.reason });
+      if (error instanceof NodeOffline) return res.status(409).json({ error: 'node_offline' });
+      if (error instanceof NodeTimeout) return res.status(504).json({ error: 'readiness_request_timeout' });
+      next(error);
     }
   });
 
@@ -657,7 +886,8 @@ export function createApp(pool, { paymentGateway, emailSender } = {}) {
   // comment.
   app.get('/nodes', async (req, res, next) => {
     try {
-      res.json({ nodes: await browseCatalogue(pool, hub) });
+      const nodes = await browseCatalogue(pool, hub);
+      res.json({ nodes: await rentableNodes(nodes) });
     } catch (e) { next(e); }
   });
 
@@ -680,14 +910,40 @@ export function createApp(pool, { paymentGateway, emailSender } = {}) {
     } catch (e) { next(e); }
   });
 
+  app.delete('/nodes/:id/availability', auth, async (req, res, next) => {
+    try {
+      const owned = await pool.query(
+        `SELECT 1 FROM compute_nodes n JOIN providers p ON p.provider_id = n.provider_id
+          WHERE n.node_id = $1 AND p.user_id = $2`,
+        [req.params.id, req.userId]);
+      if (!owned.rows[0]) return res.status(404).json({ error: 'not_found' });
+      const { window_start, window_end } = req.body;
+      const removed = await pool.query(
+        `DELETE FROM node_availability
+          WHERE node_id = $1 AND window_start = $2 AND window_end = $3
+          RETURNING availability_id`,
+        [req.params.id, new Date(window_start), new Date(window_end)]);
+      if (!removed.rowCount) return res.status(404).json({ error: 'availability_window_not_found' });
+      res.json({ removed: true });
+    } catch (e) { next(e); }
+  });
+
   // --- search ------------------------------------------------------------
 
   app.post('/search', searchLimiter, async (req, res, next) => {
     try {
       const req_ = req.body;
+      const now = Date.now();
+      if (!Number.isSafeInteger(req_?.starts_at) || !Number.isSafeInteger(req_?.ends_at) ||
+          req_.starts_at < now || req_.ends_at <= req_.starts_at) {
+        return res.status(400).json({ error: 'invalid_search_window' });
+      }
       const candidates = await searchCandidates(pool, hub, req_);
-      const ranked = rank(candidates, req_, req_.mode ?? 'best_value');
-      res.json({ results: ranked });
+      const ranked = rank(await rentableNodes(candidates), req_, req_.mode ?? 'best_value');
+      if (ranked.length) return res.json({ results: ranked });
+      const laterCandidates = await searchCandidates(pool, hub, req_, { includeLaterWindows: true });
+      const available = await rentableNodes(laterCandidates);
+      res.json({ results: ranked, next_slot: nextBookableSlot(available, req_, Date.now()) });
     } catch (e) { next(e); }
   });
 
@@ -699,7 +955,7 @@ export function createApp(pool, { paymentGateway, emailSender } = {}) {
   // caller could book (and later confirm/run jobs on) a reservation under
   // ANY user_id they cared to type in, since nothing verified they owned it.
   app.post('/reservations', auth, reservationLimiter, async (req, res, next) => {
-    const { node_id, starts_at, ends_at } = req.body;
+    const { node_id, starts_at, ends_at, requirements } = req.body;
     const user_id = req.userId;
     try {
       // Slot timestamps are epoch milliseconds throughout the signed worker
@@ -722,7 +978,7 @@ export function createApp(pool, { paymentGateway, emailSender } = {}) {
       await expireStaleHolds(pool, { nodeId: node_id });
 
       const nodeRow = await pool.query(
-        `SELECT n.price_paise_hr,
+        `SELECT n.node_id, n.price_paise_hr, n.cpu_cores, n.ram_mb, n.gpu_model, n.gpu_vram_mb, n.status,
                 EXISTS (
                   SELECT 1 FROM node_availability a
                    WHERE a.node_id = n.node_id
@@ -733,6 +989,28 @@ export function createApp(pool, { paymentGateway, emailSender } = {}) {
       if (!nodeRow.rows[0]) return res.status(404).json({ error: 'unknown node' });
       if (!nodeRow.rows[0].window_available) {
         return res.status(409).json({ error: 'window_not_available' });
+      }
+      if (nodeRow.rows[0].status !== 'online' || !hub.isOnline(node_id)) {
+        return res.status(409).json({ error: 'node_offline' });
+      }
+      const capacity = await liveResources(nodeRow.rows[0]);
+      if (!capacity.cpu_cores || !capacity.ram_mb) {
+        return res.status(409).json({ error: 'worker_capacity_unavailable' });
+      }
+      if (requirements) {
+        const minimums = [requirements.min_cpu_cores, requirements.min_ram_mb, requirements.min_vram_mb];
+        if (!minimums.every((n) => Number.isSafeInteger(n) && n >= 0)) {
+          return res.status(400).json({ error: 'invalid_resource_requirements' });
+        }
+        if (capacity.cpu_cores < minimums[0] || capacity.ram_mb < minimums[1] ||
+            capacity.gpu_vram_mb < minimums[2] ||
+            (requirements.max_price_paise_hr != null &&
+             capacity.price_paise_hr > requirements.max_price_paise_hr)) {
+          return res.status(409).json({ error: 'worker_capacity_changed' });
+        }
+      }
+      if (starts_at <= Date.now()) {
+        return res.status(400).json({ error: 'invalid_reservation_window' });
       }
       const pricePaiseHr = nodeRow.rows[0].price_paise_hr;
       const quotedPaise = quote(pricePaiseHr, new Date(starts_at), new Date(ends_at));
@@ -771,17 +1049,18 @@ export function createApp(pool, { paymentGateway, emailSender } = {}) {
       await pool.query(
         `INSERT INTO reservations
            (reservation_id, node_id, user_id, slot, price_paise_hr, quoted_paise,
-            status, receipt_sig, receipt_body, hold_expires_at)
-         VALUES ($1,$2,$3, tstzrange($4,$5), $6,$7, 'held', $8,$9, $10)`,
+            status, receipt_sig, receipt_body, hold_expires_at, reserved_gpu_model)
+         VALUES ($1,$2,$3, tstzrange($4,$5), $6,$7, 'held', $8,$9, $10,$11)`,
         [reservationId, node_id, user_id, new Date(starts_at), new Date(ends_at),
          pricePaiseHr, quotedPaise,
          Buffer.from(receiptMsg.signature_hex, 'hex'), receiptMsg.body,
-         new Date(receiptMsg.body.hold_expires_at)]);
+         new Date(receiptMsg.body.hold_expires_at), capacity.gpu_model]);
 
       reservationsCreatedTotal.inc();
       res.status(201).json({
         reservation_id: reservationId, status: S.HELD, quoted_paise: quotedPaise,
         hold_expires_at: receiptMsg.body.hold_expires_at,
+        reserved_gpu_model: capacity.gpu_model,
       });
     } catch (e) {
       // A double-booking slipping past the node (shouldn't happen, but the DB
@@ -805,6 +1084,31 @@ export function createApp(pool, { paymentGateway, emailSender } = {}) {
   // memory. Application logic (POST .../jobs) refuses a second job on an
   // already-jobbed reservation, so in practice this is always at most one
   // row; LIMIT 1 is defensive, not load-bearing.
+  // Persistent renter view: the client can recover bookings after a reload
+  // and cancel eligible reservations without relying on component state.
+  app.get('/reservations', auth, async (req, res, next) => {
+    try {
+      const { rows } = await pool.query(
+        `SELECT r.reservation_id, r.node_id, lower(r.slot) AS starts_at,
+                upper(r.slot) AS ends_at, r.status, r.quoted_paise,
+                r.price_paise_hr, n.gpu_model,
+                EXISTS (SELECT 1 FROM jobs j WHERE j.reservation_id = r.reservation_id) AS has_job,
+                (SELECT j.status FROM jobs j WHERE j.reservation_id = r.reservation_id
+                  ORDER BY j.created_at DESC LIMIT 1) AS job_status,
+                (SELECT j.verification_group_id FROM jobs j WHERE j.reservation_id = r.reservation_id
+                  ORDER BY j.created_at DESC LIMIT 1) AS verification_group_id,
+                (SELECT j.cancel_requested_at FROM jobs j WHERE j.reservation_id = r.reservation_id
+                  ORDER BY j.created_at DESC LIMIT 1) AS cancel_requested_at
+           FROM reservations r
+           JOIN compute_nodes n ON n.node_id = r.node_id
+          WHERE r.user_id = $1 AND r.status <> 'cancelled'
+          ORDER BY (r.status IN ('held','confirmed','running')) DESC, lower(r.slot) DESC
+          LIMIT 50`,
+        [req.userId]);
+      res.json({ reservations: rows });
+    } catch (e) { next(e); }
+  });
+
   app.get('/reservations/:id', auth, async (req, res, next) => {
     try {
       const { rows } = await pool.query(
@@ -815,7 +1119,111 @@ export function createApp(pool, { paymentGateway, emailSender } = {}) {
       const jobRows = await pool.query(
         'SELECT * FROM jobs WHERE reservation_id = $1 ORDER BY created_at DESC LIMIT 1',
         [req.params.id]);
-      res.json({ ...resv, job: jobRows.rows[0] ?? null });
+      res.json({ ...resv, job: await jobWithTelemetry(jobRows.rows[0] ?? null, resv.node_id) });
+    } catch (e) { next(e); }
+  });
+
+  // Active cancellation is an intent. Keep the reservation locked until
+  // the worker has stopped and reported its metered result.
+  app.post('/reservations/:id/cancel', auth, async (req, res, next) => {
+    try {
+      const { rows } = await pool.query(
+        'SELECT node_id, status FROM reservations WHERE reservation_id = $1 AND user_id = $2',
+        [req.params.id, req.userId]);
+      const reservation = rows[0];
+      if (!reservation) return res.status(404).json({ error: 'not_found' });
+      let result;
+      if (reservation.status === S.HELD) {
+        // A held reservation has not been captured. Lock the row so confirm
+        // and cancel cannot both win; a payment that completes late is
+        // handled by the verify/webhook compensating-refund paths below.
+        const client = await pool.connect();
+        try {
+          await client.query('BEGIN');
+          const locked = await client.query(
+            'SELECT status FROM reservations WHERE reservation_id=$1 AND user_id=$2 FOR UPDATE',
+            [req.params.id, req.userId]);
+          if (!locked.rows[0] || locked.rows[0].status !== S.HELD) {
+            await client.query('ROLLBACK');
+            return res.status(409).json({ error: `cannot cancel from ${locked.rows[0]?.status ?? 'missing'}` });
+          }
+          const job = await client.query(
+            'SELECT 1 FROM jobs WHERE reservation_id=$1 LIMIT 1', [req.params.id]);
+          if (job.rows[0]) {
+            await client.query('ROLLBACK');
+            return res.status(409).json({ error: 'reservation_has_a_job' });
+          }
+          await client.query(
+            "UPDATE reservations SET status='cancelled', updated_at=now() WHERE reservation_id=$1",
+            [req.params.id]);
+          await client.query('COMMIT');
+          result = { reservation_id: req.params.id, status: S.CANCELLED, refunded_paise: 0 };
+        } catch (e) {
+          await client.query('ROLLBACK').catch(() => {});
+          throw e;
+        } finally {
+          client.release();
+        }
+      } else if (reservation.status === S.CONFIRMED) {
+        const job = await pool.query(
+          'SELECT 1 FROM jobs WHERE reservation_id = $1 LIMIT 1', [req.params.id]);
+        if (job.rows[0]) return res.status(409).json({ error: 'reservation_has_a_job' });
+        result = await settleReservation(pool, req.params.id, S.CANCELLED, 0, razorpay, S.CONFIRMED);
+        if (result.error) return res.status(result.status).json({ error: result.error });
+      } else if (reservation.status === S.RUNNING) {
+        const { rows: jobs } = await pool.query(
+          `SELECT job_id, status, verification_group_id FROM jobs
+            WHERE reservation_id=$1 ORDER BY created_at DESC LIMIT 1`, [req.params.id]);
+        const job = jobs[0];
+        if (!job?.verification_group_id && !['starting', 'running'].includes(job?.status)) {
+          return res.status(409).json({ error: 'job_not_cancellable' });
+        }
+        if (job.verification_group_id) {
+          const { rows } = await pool.query(
+            'SELECT count(*)::int AS count FROM jobs WHERE verification_group_id=$1',
+            [job.verification_group_id]);
+          if (rows[0].count < 2) return res.status(409).json({ error: 'verification_still_starting' });
+        }
+        const { rows: targets } = await pool.query(
+          `UPDATE jobs j SET cancel_requested_at = COALESCE(j.cancel_requested_at, now())
+             FROM reservations r
+            WHERE j.reservation_id=r.reservation_id AND r.user_id=$1 AND r.status='running'
+              AND (j.job_id=$2 OR j.verification_group_id=$3)
+              AND j.status IN ('starting','running')
+            RETURNING j.job_id, r.node_id`, [req.userId, job.job_id, job.verification_group_id]);
+        if (!targets.length) return res.status(409).json({ error: 'job_not_cancellable' });
+        // Dispatch now for responsive workers. The retry sweep owns delivery
+        // when a worker is offline, busy starting the job, or reconnecting.
+        await Promise.allSettled(targets.filter((target) => hub.isOnline(target.node_id))
+          .map((target) => hub.cancelJob(target.node_id, target.job_id)));
+        return res.status(202).json({ reservation_id: req.params.id, status: 'cancellation_requested' });
+      } else {
+        return res.status(409).json({ error: `cannot cancel from ${reservation.status}` });
+      }
+
+      // The terminal reservation row is already authoritative for search.
+      // Release the worker's local slot eagerly; the terminal-slot sweep
+      // retries if the node is temporarily offline.
+      try {
+        await hub.releaseReservation(reservation.node_id, req.params.id);
+      } catch (e) {
+        logger.warn('cancelled reservation slot release deferred to reconciler', {
+          reservation_id: req.params.id, node_id: reservation.node_id, error: e,
+        });
+      }
+
+      const refund = await pool.query(
+        `SELECT p.gateway, p.status AS payment_status, rr.status AS retry_status
+           FROM payments p
+           LEFT JOIN refund_retries rr ON rr.payment_id = p.payment_id
+          WHERE p.reservation_id = $1
+          ORDER BY p.created_at DESC LIMIT 1`, [req.params.id]);
+      const payment = refund.rows[0];
+      const refundStatus = payment?.gateway === 'razorpay' && payment.payment_status === 'captured'
+        ? payment.retry_status === 'pending' ? 'queued_for_retry' : 'processing'
+        : payment?.gateway === 'razorpay' && payment.payment_status === 'refunded'
+          ? 'refunded' : 'not_applicable';
+      res.json({ ...result, refund_status: refundStatus });
     } catch (e) { next(e); }
   });
 
@@ -894,9 +1302,6 @@ export function createApp(pool, { paymentGateway, emailSender } = {}) {
         'SELECT * FROM reservations WHERE reservation_id = $1 FOR UPDATE', [req.params.id]);
       const resv = rows[0];
       if (!resv || resv.user_id !== req.userId) return res.status(404).json({ error: 'not_found' });
-      if (!canTransition(resv.status, S.CONFIRMED)) {
-        return res.status(409).json({ error: `cannot confirm from ${resv.status}` });
-      }
 
       const paymentRow = await client.query(
         `SELECT * FROM payments WHERE reservation_id=$1 AND gateway_ref=$2 AND status='created'`,
@@ -984,7 +1389,7 @@ export function createApp(pool, { paymentGateway, emailSender } = {}) {
               'SELECT * FROM reservations WHERE reservation_id = $1 FOR UPDATE',
               [payment.reservation_id]);
             const resv = rows[0];
-            if (resv && canTransition(resv.status, S.CONFIRMED)) {
+            if (resv) {
               const result = await commitNodeAndCapture(client, hub, resv);
               // Mirrors the /confirm/verify endpoint's compensating refund via
               // the same issueRefund() helper -- this branch was missing it
@@ -1028,7 +1433,7 @@ export function createApp(pool, { paymentGateway, emailSender } = {}) {
   // client's say-so). There is no admin/support role system in this
   // codebase to gate it behind instead, so the honest fix available now is
   // the same pattern used elsewhere for dev/test-only surfaces
-  // (UnconfiguredGateway, ConsoleEmailSender): off by default, explicit
+  // (such as UnconfiguredGateway): off by default, explicit
   // opt-in via ALLOW_MANUAL_SETTLEMENT, 404 rather than 403 when disabled
   // so a prober cannot even confirm the route exists. A real deployment
   // leaves this unset; e2e_demo.sh and any test relying on it set it
@@ -1080,7 +1485,11 @@ export function createApp(pool, { paymentGateway, emailSender } = {}) {
       if (now < slotStart) return res.status(409).json({ error: 'reservation_not_started' });
       if (now >= slotEnd) return res.status(409).json({ error: 'reservation_window_ended' });
 
-      const { image, command, env, gpu, verify_against_reservation_id } = req.body;
+      const { image, command, env, verify_against_reservation_id } = req.body;
+      const { use_gpu: useGpu = false } = req.body;
+      if (typeof useGpu !== 'boolean') {
+        return res.status(400).json({ error: 'use_gpu_must_be_boolean' });
+      }
 
       // docs/security-model.md's Direction 1 supply-chain gap: `docker run`
       // pulls whatever image reference is given it, and a malicious image
@@ -1129,49 +1538,116 @@ export function createApp(pool, { paymentGateway, emailSender } = {}) {
         }
       }
 
+      const limitsByNode = new Map();
+      try {
+        for (const r of sibling ? [resv, sibling] : [resv]) {
+          limitsByNode.set(r.node_id, await nodeJobLimits(r.node_id, useGpu));
+        }
+      } catch (error) {
+        if (error instanceof NodeRefused) return res.status(409).json({ error: error.reason });
+        throw error;
+      }
+      const gpu = useGpu ? ['all'] : [];
+
       const jobId = crypto.randomUUID();
       const verificationGroupId = sibling ? crypto.randomUUID() : null;
+
+      // Claim the confirmed reservation and persist the job together. This
+      // serializes job start against renter cancellation: once either action
+      // wins the row lock, the other sees the resulting status/job row.
+      const claim = await pool.connect();
+      const claimedReservationIds = sibling
+        ? [resv.reservation_id, sibling.reservation_id]
+        : [resv.reservation_id];
+      try {
+        await claim.query('BEGIN');
+        const locked = await claim.query(
+          `SELECT reservation_id, status FROM reservations
+            WHERE reservation_id = ANY($1::uuid[]) AND user_id = $2
+            ORDER BY reservation_id FOR UPDATE`,
+          [claimedReservationIds, req.userId]);
+        if (locked.rows.length !== claimedReservationIds.length ||
+            locked.rows.some((row) => row.status !== S.CONFIRMED)) {
+          await claim.query('ROLLBACK');
+          return res.status(409).json({ error: 'reservation_not_available_for_job' });
+        }
+        const existingJob = await claim.query(
+          'SELECT 1 FROM jobs WHERE reservation_id = ANY($1::uuid[]) LIMIT 1', [claimedReservationIds]);
+        if (existingJob.rows[0]) {
+          await claim.query('ROLLBACK');
+          return res.status(409).json({ error: 'reservation already has a job' });
+        }
+        await claim.query(
+          `INSERT INTO jobs
+             (job_id, reservation_id, image, command, status, started_at,
+              verification_group_id, gpu_requested)
+           VALUES ($1,$2,$3,$4,'starting',now(),$5,$6)`,
+          [jobId, resv.reservation_id, image, command, verificationGroupId, useGpu]);
+        await claim.query(
+          "UPDATE reservations SET status='running', updated_at=now() WHERE reservation_id=$1",
+          [resv.reservation_id]);
+        if (sibling) {
+          await claim.query(
+            "UPDATE reservations SET status='running', updated_at=now() WHERE reservation_id=$1",
+            [sibling.reservation_id]);
+        }
+        await claim.query('COMMIT');
+      } catch (e) {
+        await claim.query('ROLLBACK').catch(() => {});
+        throw e;
+      } finally {
+        claim.release();
+      }
 
       try {
         await hub.submitJob(resv.node_id, {
           jobId, reservationId: resv.reservation_id, image, command, env, gpu,
-          ...(await nodeJobLimits(pool, resv.node_id)),
+          ...limitsByNode.get(resv.node_id),
         });
       } catch (e) {
-        if (e instanceof NodeOffline) return res.status(409).json({ error: 'node_offline' });
-        if (e instanceof NodeRefused) return res.status(409).json({ error: e.reason });
+        if (e instanceof NodeOffline || e instanceof NodeRefused) {
+          const rollbackClaim = await pool.connect();
+          try {
+            await rollbackClaim.query('BEGIN');
+            await rollbackClaim.query('DELETE FROM jobs WHERE job_id=$1', [jobId]);
+            await rollbackClaim.query(
+              "UPDATE reservations SET status='confirmed', updated_at=now() WHERE reservation_id = ANY($1::uuid[]) AND status='running'",
+              [claimedReservationIds]);
+            await rollbackClaim.query('COMMIT');
+          } catch (rollbackError) {
+            await rollbackClaim.query('ROLLBACK').catch(() => {});
+            throw rollbackError;
+          } finally {
+            rollbackClaim.release();
+          }
+          if (e instanceof NodeOffline) return res.status(409).json({ error: 'node_offline' });
+          return res.status(409).json({ error: e.reason });
+        }
+        // A timeout is ambiguous: the worker might have started the job and
+        // lost only its acknowledgment. Keep the starting row so a late
+        // JOB_STARTED/JOB_RESULT can still update the renter's view.
         if (e instanceof NodeTimeout) return res.status(504).json({ error: 'node_unresponsive' });
         throw e;
       }
 
-      await pool.query(
-        `INSERT INTO jobs (job_id, reservation_id, image, command, status, started_at, verification_group_id)
-         VALUES ($1,$2,$3,$4,'running',now(),$5)`,
-        [jobId, resv.reservation_id, image, command, verificationGroupId]);
-      // The reservation lifecycle requires confirmed -> running -> completed
-      // (see reservations/machine.js); settleReservation later transitions
-      // FROM 'running', so skipping this step leaves it stuck at 'confirmed'
-      // forever once the job finishes -- caught by the e2e script.
-      await pool.query(
-        "UPDATE reservations SET status='running', updated_at=now() WHERE reservation_id=$1",
-        [resv.reservation_id]);
+      await pool.query("UPDATE jobs SET status='running' WHERE job_id=$1 AND status='starting'", [jobId]);
 
       let siblingJobId = null;
       let verificationDegraded = false;
       if (sibling) {
         siblingJobId = crypto.randomUUID();
         try {
+          await pool.query(
+            `INSERT INTO jobs
+               (job_id, reservation_id, image, command, status, started_at,
+                verification_group_id, gpu_requested)
+             VALUES ($1,$2,$3,$4,'starting',now(),$5,$6)`,
+            [siblingJobId, sibling.reservation_id, image, command, verificationGroupId, useGpu]);
           await hub.submitJob(sibling.node_id, {
             jobId: siblingJobId, reservationId: sibling.reservation_id, image, command, env, gpu,
-            ...(await nodeJobLimits(pool, sibling.node_id)),
+            ...limitsByNode.get(sibling.node_id),
           });
-          await pool.query(
-            `INSERT INTO jobs (job_id, reservation_id, image, command, status, started_at, verification_group_id)
-             VALUES ($1,$2,$3,$4,'running',now(),$5)`,
-            [siblingJobId, sibling.reservation_id, image, command, verificationGroupId]);
-          await pool.query(
-            "UPDATE reservations SET status='running', updated_at=now() WHERE reservation_id=$1",
-            [sibling.reservation_id]);
+          await pool.query("UPDATE jobs SET status='running' WHERE job_id=$1 AND status='starting'", [siblingJobId]);
           // Rendezvous (Phase 2 P2P discovery groundwork, see
           // ws/hub.js#introducePeers): the only two nodes in this whole
           // system that ever have a real reason to talk to each other
@@ -1189,6 +1665,17 @@ export function createApp(pool, { paymentGateway, emailSender } = {}) {
           // it normally, solo, once it finishes -- rather than leaving it
           // waiting forever for a sibling that will never arrive.
           await pool.query('UPDATE jobs SET verification_group_id = NULL WHERE job_id = $1', [jobId]);
+          if (siblingJobId && e instanceof NodeTimeout) {
+            // The worker may have started but lost only its acknowledgment.
+            // Keep the job and reservation live so cancellation cannot free
+            // the slot underneath work that might still be running.
+            await pool.query('UPDATE jobs SET verification_group_id = NULL WHERE job_id = $1', [siblingJobId]);
+          } else {
+            if (siblingJobId) await pool.query('DELETE FROM jobs WHERE job_id=$1', [siblingJobId]);
+            await pool.query(
+              "UPDATE reservations SET status='confirmed', updated_at=now() WHERE reservation_id=$1 AND status='running'",
+              [sibling.reservation_id]);
+          }
           verificationDegraded = true;
           siblingJobId = null;
           logger.warn('verification sibling submission failed -- job continues solo, unverified', {
@@ -1199,7 +1686,7 @@ export function createApp(pool, { paymentGateway, emailSender } = {}) {
 
       jobsSubmittedTotal.inc({ verified: sibling ? 'true' : 'false' });
       res.status(202).json({
-        job_id: jobId, status: 'running',
+        job_id: jobId, status: 'running', gpu_requested: useGpu,
         ...(sibling ? { verification_degraded: verificationDegraded, sibling_job_id: siblingJobId } : {}),
       });
     } catch (e) { next(e); }
@@ -1221,7 +1708,7 @@ export function createApp(pool, { paymentGateway, emailSender } = {}) {
       // be detected as "already resolved" rather than falling through to
       // "not found" just because it no longer looks like a plain pair.
       const { rows: allGroupJobs } = await pool.query(
-        `SELECT j.job_id, j.reservation_id, j.image, j.command,
+        `SELECT j.job_id, j.reservation_id, j.image, j.command, j.gpu_requested,
                 r.user_id, r.node_id, r.status AS reservation_status
            FROM jobs j JOIN reservations r ON r.reservation_id = j.reservation_id
           WHERE j.verification_group_id = $1`,
@@ -1268,7 +1755,8 @@ export function createApp(pool, { paymentGateway, emailSender } = {}) {
       try {
         await hub.submitJob(tiebreakerResv.node_id, {
           jobId, reservationId: tiebreakerResv.reservation_id, image, command,
-          ...(await nodeJobLimits(pool, tiebreakerResv.node_id)),
+          gpu: groupJobs[0].gpu_requested ? ['all'] : [],
+          ...(await nodeJobLimits(tiebreakerResv.node_id, groupJobs[0].gpu_requested)),
         });
       } catch (e) {
         if (e instanceof NodeOffline) return res.status(409).json({ error: 'node_offline' });
@@ -1278,9 +1766,9 @@ export function createApp(pool, { paymentGateway, emailSender } = {}) {
       }
 
       await pool.query(
-        `INSERT INTO jobs (job_id, reservation_id, image, command, status, started_at, verification_group_id)
-         VALUES ($1,$2,$3,$4,'running',now(),$5)`,
-        [jobId, tiebreakerResv.reservation_id, image, command, req.params.groupId]);
+        `INSERT INTO jobs (job_id, reservation_id, image, command, status, started_at, verification_group_id, gpu_requested)
+         VALUES ($1,$2,$3,$4,'running',now(),$5,$6)`,
+        [jobId, tiebreakerResv.reservation_id, image, command, req.params.groupId, groupJobs[0].gpu_requested]);
       await pool.query(
         "UPDATE reservations SET status='running', updated_at=now() WHERE reservation_id=$1",
         [tiebreakerResv.reservation_id]);
@@ -1309,11 +1797,11 @@ export function createApp(pool, { paymentGateway, emailSender } = {}) {
       // authenticated user should be able to read by guessing/enumerating
       // job ids. Join to reservations to check ownership.
       const { rows } = await pool.query(
-        `SELECT j.* FROM jobs j JOIN reservations r ON r.reservation_id = j.reservation_id
+        `SELECT j.*, r.node_id, r.reserved_gpu_model FROM jobs j JOIN reservations r ON r.reservation_id = j.reservation_id
           WHERE j.job_id = $1 AND r.user_id = $2`,
         [req.params.id, req.userId]);
       if (!rows[0]) return res.status(404).json({ error: 'not_found' });
-      res.json(rows[0]);
+      res.json(await jobWithTelemetry(rows[0], rows[0].node_id));
     } catch (e) { next(e); }
   });
 
@@ -1381,6 +1869,19 @@ export function createApp(pool, { paymentGateway, emailSender } = {}) {
 
   app.get('/health', (req, res) => res.json({ ok: true }));
 
+  if (process.env.NODEVA_STATIC_DIR) {
+    const staticDir = resolve(process.env.NODEVA_STATIC_DIR);
+    app.use((req, res, next) => {
+      res.set({ 'X-Frame-Options': 'DENY', 'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'no-referrer' });
+      next();
+    });
+    app.use(express.static(staticDir, { index: false }));
+    app.get(['/', '/about', '/faq', '/how-it-works', '/discover', '/sign-in', '/sign-out', '/reset-password'], (_req, res) => {
+      res.set('Cache-Control', 'no-cache');
+      res.sendFile(resolve(staticDir, 'index.html'));
+    });
+  }
+
   app.use((err, req, res, _next) => {
     (req.log ?? logger).error('unhandled request error', { error: err, method: req.method, path: req.path });
     res.status(500).json({ error: 'internal_error' });
@@ -1414,11 +1915,11 @@ function checkHardwareMismatch(declared, heartbeat) {
   const mismatches = [];
   const withinTolerance = (a, b, pct) => a == null || b == null || Math.abs(a - b) <= a * pct;
 
-  if (heartbeat.cpu_cores != null && heartbeat.cpu_cores !== declared.cpu_cores) {
-    mismatches.push({ field: 'cpu_cores', declared: declared.cpu_cores, reported: heartbeat.cpu_cores });
+  if (heartbeat.job_capacity?.cpu_cores != null && declared.cpu_cores > heartbeat.job_capacity.cpu_cores) {
+    mismatches.push({ field: 'cpu_cores', declared: declared.cpu_cores, reported: heartbeat.job_capacity.cpu_cores });
   }
-  if (heartbeat.ram_mb != null && !withinTolerance(declared.ram_mb, heartbeat.ram_mb, 0.10)) {
-    mismatches.push({ field: 'ram_mb', declared: declared.ram_mb, reported: heartbeat.ram_mb });
+  if (heartbeat.job_capacity?.ram_mb != null && declared.ram_mb > heartbeat.job_capacity.ram_mb) {
+    mismatches.push({ field: 'ram_mb', declared: declared.ram_mb, reported: heartbeat.job_capacity.ram_mb });
   }
   if (heartbeat.gpu?.vram_total_mb != null
       && !withinTolerance(declared.gpu_vram_mb, heartbeat.gpu.vram_total_mb, 0.10)) {
@@ -1433,6 +1934,7 @@ function checkHardwareMismatch(declared, heartbeat) {
 function mapJobStatus(execStatus) {
   return {
     succeeded: 'succeeded',
+    cancelled: 'cancelled',
     failed: 'failed_user',
     // A job that hit its own wall-clock timeout or was OOM-killed consumed
     // the resources it was given; that is the user's workload misbehaving,
@@ -1462,6 +1964,7 @@ function mapJobStatus(execStatus) {
 function jobStatusToSettlement(execStatus) {
   return {
     succeeded: 'completed',
+    cancelled: S.CANCELLED,
     failed: 'failed_user',
     timed_out: 'failed_user',
     oom_killed: 'failed_user',
@@ -1484,7 +1987,7 @@ function jobRowStatusToOutcome(jobStatus) {
     failed_user: 'failed_user',
     failed_provider: 'failed_provider',
     timed_out: 'failed_user',
-    cancelled: 'failed_provider',
+    cancelled: S.CANCELLED,
   }[jobStatus] ?? 'failed_provider';
 }
 
@@ -1507,24 +2010,6 @@ async function providerIdForNode(client, nodeId) {
   return rows[0]?.provider_id ?? null;
 }
 
-// The resource ceiling a job on this node gets: exactly what the node
-// advertises, which is what /search filtered on and what the booking was
-// priced from. Without this, hub.submitJob sent no limits at all and every
-// job -- on every node, however large -- ran at the worker's JobSpec
-// defaults of 2048MB and 2 cores, making ram_mb/cpu_cores decorative
-// fields the marketplace sold but never delivered.
-//
-// Sent as-advertised rather than pre-shaved for the provider's own OS
-// headroom: the worker applies that clamp itself (link.py's
-// _resource_limits), since only it knows the machine's real total, and a
-// listing that overstates what its machine can spare is a mismatch worth
-// surfacing there rather than silently absorbing here.
-async function nodeJobLimits(client, nodeId) {
-  const { rows } = await client.query(
-    'SELECT ram_mb, cpu_cores FROM compute_nodes WHERE node_id = $1', [nodeId]);
-  return { memoryMb: rows[0]?.ram_mb ?? null, cpus: rows[0]?.cpu_cores ?? null };
-}
-
 // The settlement side of duplicate-execution verification
 // (jobs/verification.js): once every job sharing a verification_group_id
 // has reached a terminal status, compares their results and settles BOTH
@@ -1538,14 +2023,15 @@ async function nodeJobLimits(client, nodeId) {
 // is deliberately kept separate rather than generalizing this function,
 // since the two answer different questions (settle the money vs. attribute
 // fault after money is already settled).
-async function settleVerificationGroup(pool, paymentGateway, groupId) {
+async function settleVerificationGroup(pool, paymentGateway, groupId, hub) {
   const { rows: jobs } = await pool.query(
     'SELECT job_id, reservation_id, status, result_hash, compute_seconds FROM jobs WHERE verification_group_id = $1',
     [groupId]);
   if (!groupIsComplete(jobs, TERMINAL_JOB_STATUSES)) return; // the sibling hasn't finished yet
 
-  const verdict = compareJobResults(jobs[0], jobs[1]);
-  const settleAs = verdict === 'match'
+  const wasCancelled = jobs.some((job) => job.status === 'cancelled');
+  const verdict = wasCancelled ? null : compareJobResults(jobs[0], jobs[1]);
+  const settleAs = wasCancelled || verdict === 'match'
     ? (job) => jobRowStatusToOutcome(job.status)
     : () => S.DISPUTED;
 
@@ -1556,10 +2042,22 @@ async function settleVerificationGroup(pool, paymentGateway, groupId) {
   }
 
   for (const job of jobs) {
+    const outcome = settleAs(job);
     const result = await settleReservation(
-      pool, job.reservation_id, settleAs(job), job.compute_seconds ?? 0, paymentGateway);
+      pool, job.reservation_id, outcome, job.compute_seconds ?? 0, paymentGateway, S.RUNNING);
+    if (result.status === 409) continue; // a concurrent result settled this booking
     if (result.error) {
       logger.error('verification-group settlement failed', { reservation_id: job.reservation_id, error: result.error });
+    } else if (outcome !== S.COMPLETED) {
+      try {
+        const { rows: reservationRows } = await pool.query(
+          'SELECT node_id FROM reservations WHERE reservation_id=$1', [job.reservation_id]);
+        await hub.releaseReservation(reservationRows[0].node_id, job.reservation_id);
+      } catch (error) {
+        logger.warn('could not release terminal verification slot; reconciliation will retry', {
+          reservation_id: job.reservation_id, error,
+        });
+      }
     }
   }
 }
@@ -1616,7 +2114,9 @@ async function resolveDisputeTiebreaker(pool, paymentGateway, groupId) {
       'SELECT 1 FROM dispute_resolutions WHERE verification_group_id = $1', [groupId]);
     if (existing.rows[0]) { await client.query('ROLLBACK'); return; }
 
-    const verdict = attributeFaultFromTiebreaker(original, tiebreaker);
+    const verdict = tiebreaker.status === 'cancelled'
+      ? { verdict: 'inconclusive' }
+      : attributeFaultFromTiebreaker(original, tiebreaker);
     if (verdict.verdict === 'attributed') {
       const atFaultProviderId = await providerIdForNode(client, verdict.atFault.node_id);
       await bumpReputation(client, atFaultProviderId, 'failure');
@@ -1657,31 +2157,36 @@ async function resolveDisputeTiebreaker(pool, paymentGateway, groupId) {
 // way regardless of which path got you there" is true by construction
 // rather than something three copies could quietly drift apart on.
 async function commitNodeAndCapture(client, hub, resv) {
-  const bounds = await client.query(
-    'SELECT upper(slot) AS slot_ends_at FROM reservations WHERE reservation_id = $1',
-    [resv.reservation_id]);
-  if (bounds.rows[0].slot_ends_at.getTime() <= Date.now()) {
-    return { error: 'reservation_window_ended', status: 409 };
-  }
-
-  try {
-    await hub.commitReservation(resv.node_id, resv.reservation_id);
-  } catch (e) {
-    if (e instanceof NodeOffline || e instanceof NodeTimeout) {
-      // The hold likely lapsed on the node's side too. Do not capture money
-      // for a slot we cannot prove the node still honours.
-      await client.query('BEGIN');
-      await client.query(
-        "UPDATE reservations SET status='expired', updated_at=now() WHERE reservation_id=$1",
-        [resv.reservation_id]);
-      await client.query('COMMIT');
-      return { error: 'node_unreachable_hold_not_confirmed', status: 409 };
-    }
-    throw e;
-  }
-
   try {
     await client.query('BEGIN');
+    const { rows: lockedRows } = await client.query(
+      'SELECT status, upper(slot) AS slot_ends_at FROM reservations WHERE reservation_id = $1 FOR UPDATE',
+      [resv.reservation_id]);
+    const locked = lockedRows[0];
+    if (!locked || !canTransition(locked.status, S.CONFIRMED)) {
+      await client.query('ROLLBACK');
+      return { error: `cannot confirm from ${locked?.status ?? 'missing'}`, status: 409 };
+    }
+    if (locked.slot_ends_at.getTime() <= Date.now()) {
+      await client.query('ROLLBACK');
+      return { error: 'reservation_window_ended', status: 409 };
+    }
+
+    try {
+      await hub.commitReservation(resv.node_id, resv.reservation_id);
+    } catch (e) {
+      if (e instanceof NodeOffline || e instanceof NodeTimeout) {
+        // The hold likely lapsed on the node's side too. Do not capture money
+        // for a slot we cannot prove the node still honours.
+        await client.query(
+          "UPDATE reservations SET status='expired', updated_at=now() WHERE reservation_id=$1",
+          [resv.reservation_id]);
+        await client.query('COMMIT');
+        return { error: 'node_unreachable_hold_not_confirmed', status: 409 };
+      }
+      throw e;
+    }
+
     await ensureAccounts(client, resv.user_id, null);
     const gatewayAcct = await accountId(client, 'gateway_clearing', null, null);
     const escrow = await accountId(client, 'user_escrow', resv.user_id, null);
@@ -1712,21 +2217,24 @@ async function commitNodeAndCapture(client, hub, resv) {
 // onJobResult once a real job finishes. Returns a plain result object rather
 // than writing to `res` directly, so callers that are not HTTP handlers (the
 // hub's job-result callback) can use it identically.
-export async function settleReservation(pool, reservationId, outcome, computeSeconds, paymentGateway) {
+export async function settleReservation(pool, reservationId, outcome, computeSeconds, paymentGateway, expectedStatus) {
   const client = await pool.connect();
   try {
+    await client.query('BEGIN');
     const { rows } = await client.query(
       'SELECT * FROM reservations WHERE reservation_id = $1 FOR UPDATE', [reservationId]);
     const resv = rows[0];
-    if (!resv) return { error: 'not_found', status: 404 };
-    if (!SETTLEMENT[outcome]) return { error: 'unknown_outcome', status: 400 };
-    if (!canTransition(resv.status, outcome)) {
-      // Most commonly: already settled. Idempotency-key uniqueness below is
-      // the hard guarantee; this is a friendlier early exit for the common case.
-      return { error: `cannot settle from ${resv.status}`, status: 409 };
+    let failure;
+    if (!resv) failure = { error: 'not_found', status: 404 };
+    else if (!SETTLEMENT[outcome]) failure = { error: 'unknown_outcome', status: 400 };
+    else if ((expectedStatus && expectedStatus !== resv.status) || !canTransition(resv.status, outcome)) {
+      failure = { error: `cannot settle from ${resv.status}`, status: 409 };
+    }
+    if (failure) {
+      await client.query('ROLLBACK');
+      return failure;
     }
 
-    await client.query('BEGIN');
     const escrow = await accountId(client, 'user_escrow', resv.user_id, null);
     const providerRow = await client.query(
       'SELECT provider_id FROM compute_nodes WHERE node_id = $1', [resv.node_id]);
@@ -1834,7 +2342,10 @@ async function ensureAccounts(client, userId) {
 }
 
 export function attachWebSocketServer(server, hub, path = '/worker') {
-  const wss = new WebSocketServer({ server, path });
+  // Two bounded log streams can expand after JSON escaping.
+  const wss = new WebSocketServer({ server, path, maxPayload: 16 * 1024 * 1024,
+    verifyClient: ({ req }) => hub.canAcceptConnection(req.socket.remoteAddress),
+  });
   wss.on('connection', (socket, req) => hub.handleConnection(socket, { remoteAddress: req.socket.remoteAddress }));
   return wss;
 }

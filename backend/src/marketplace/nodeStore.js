@@ -78,7 +78,11 @@ export async function browseCatalogue(pool, hub, { now = new Date() } = {}) {
   // What is left after existing bookings -- a node whose declared windows are
   // entirely sold has nothing to advertise and drops out below.
   for (const [nodeId, windows] of windowsByNode) {
-    const free = subtractBusy(windows, busyByNode.get(nodeId));
+    // Leave enough time to click Rent and deliver the signed request.
+    const earliestStart = now.getTime() + 60_000;
+    const free = subtractBusy(windows, busyByNode.get(nodeId))
+      .map(({ start, end }) => ({ start: Math.max(start, earliestStart), end }))
+      .filter(({ start, end }) => start < end);
     if (free.length) windowsByNode.set(nodeId, free);
     else windowsByNode.delete(nodeId);
   }
@@ -105,7 +109,7 @@ export async function browseCatalogue(pool, hub, { now = new Date() } = {}) {
     .sort((a, b) => a.price_paise_hr - b.price_paise_hr);
 }
 
-export async function searchCandidates(pool, hub, req) {
+export async function searchCandidates(pool, hub, req, { includeLaterWindows = false } = {}) {
   // Broad SQL prefilter (index-friendly columns), fine-grained window and
   // scoring logic stays in scheduler.js so it is shared with tests that don't
   // touch a database at all.
@@ -126,8 +130,8 @@ export async function searchCandidates(pool, hub, req) {
     ? await pool.query(
         `SELECT node_id, window_start, window_end FROM node_availability
           WHERE node_id = ANY($1::uuid[])
-            AND window_end >= $2 AND window_start <= $3`,
-        [nodeIds, new Date(req.starts_at), new Date(req.ends_at)],
+            AND window_end >= $2 AND ($3::timestamptz IS NULL OR window_start <= $3)`,
+        [nodeIds, new Date(req.starts_at), includeLaterWindows ? null : new Date(req.ends_at)],
       )
     : { rows: [] };
 
@@ -150,7 +154,7 @@ export async function searchCandidates(pool, hub, req) {
   return rows
     // The database's `online` is advisory; require the hub to agree the
     // socket is actually up before we let a user try to book it.
-    .filter((r) => hub.isOnline(r.node_id))
+    .filter((r) => hub.isOnline(r.node_id) && windowsByNode.get(r.node_id)?.length)
     .map((r) => ({
       id: r.node_id,
       status: r.status,

@@ -15,23 +15,8 @@ export class SmtpEmailSender {
     this._from = from;
   }
 
-  async send({ to, subject, text }) {
-    return this._transporter.sendMail({ from: this._from, to, subject, text });
-  }
-}
-
-/** Stand-in for when no SMTP is configured -- logs the email instead of
- * sending it, loudly, the same posture as payments/razorpay.js's
- * UnconfiguredGateway. In practice this means the reset LINK ends up in the
- * server's own log, which is enough to develop and demo the flow without
- * any mail server at all, but is obviously not what a real deployment wants. */
-export class ConsoleEmailSender {
-  async send({ to, subject, text }) {
-    console.warn(
-      `[email] no SMTP configured -- would have sent to ${to}:\n` +
-      `  subject: ${subject}\n` +
-      `  body:\n${text.split('\n').map((l) => '    ' + l).join('\n')}`);
-    return { messageId: 'console-only', accepted: [to] };
+  async send({ to, subject, text, replyTo }) {
+    return this._transporter.sendMail({ from: this._from, to, subject, text, replyTo });
   }
 }
 
@@ -40,11 +25,12 @@ export function createEmailSenderFromEnv(env = process.env) {
   if (SMTP_HOST && SMTP_PORT && SMTP_USER && SMTP_PASS) {
     return new SmtpEmailSender(
       { host: SMTP_HOST, port: Number(SMTP_PORT), secure: Number(SMTP_PORT) === 465,
+        connectionTimeout: 8_000,
         auth: { user: SMTP_USER, pass: SMTP_PASS } },
       { from: SMTP_FROM || undefined },
     );
   }
-  return new ConsoleEmailSender();
+  return null;
 }
 
 export function resetPasswordEmailBody(resetUrl) {

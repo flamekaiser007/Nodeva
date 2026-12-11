@@ -1,12 +1,17 @@
+import JobGpuDetails from './JobGpuDetails'
+import { jobCapacityError } from '../lib/resources'
 import { useEffect, useRef, useState } from 'react'
 import { api } from '../api'
 import { confirmAndPay, RAZORPAY_HANDLED } from '../lib/confirmPayment'
+import JobTemplatePicker from './JobTemplatePicker'
+import { buildJobCommand, canRunTemplate } from './jobTemplates'
 
 const STEP_LABEL = {
   held: 'Held — awaiting payment',
   confirmed: 'Confirmed — ready to run a job',
   running: 'Job running',
   completed: 'Completed',
+  cancelled: 'Cancelled',
   failed_user: 'Failed (your workload)',
   failed_provider: 'Failed (provider) — refunded',
 }
@@ -21,8 +26,12 @@ export default function ActiveReservation({ reservation, onSettled }) {
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState(null)
   const [job, setJob] = useState(null)
+  const [cancelMessage, setCancelMessage] = useState(null)
+  const [templateId, setTemplateId] = useState('custom')
   const [image, setImage] = useState('alpine:3.20')
   const [command, setCommand] = useState('echo hello from your reserved GPU node')
+  const [useGpu, setUseGpu] = useState(reservation.gpu_available === true)
+  const canSubmitTemplate = canRunTemplate(templateId, image, command, reservation.gpu_available === true)
   const pollRef = useRef(null)
 
   useEffect(() => () => clearInterval(pollRef.current), [])
@@ -46,15 +55,46 @@ export default function ActiveReservation({ reservation, onSettled }) {
     }
   }
 
+  async function cancel() {
+    const warning = status === 'running'
+      ? 'Request cancellation of this job? Used compute time may still be charged.'
+      : status === 'held'
+      ? 'Cancel this unpaid reservation hold? If a payment was captured during checkout, it will be refunded.'
+      : 'Cancel this reservation? It will be released and the full reservation amount will be refunded under the current cancellation policy.'
+    if (!window.confirm(warning)) return
+    setBusy(true); setError(null); setCancelMessage(null)
+    try {
+      const result = await api.cancelReservation(reservation.reservation_id)
+      if (result.status === 'cancellation_requested') {
+        setJob((current) => ({ ...current, cancel_requested_at: new Date().toISOString() }))
+        setCancelMessage('Cancellation requested. NODEVA will retry delivery if the worker is offline.')
+        return
+      }
+      setStatus('cancelled')
+      const amount = `₹${(result.refunded_paise / 100).toFixed(2)}`
+      setCancelMessage(result.refund_status === 'refunded'
+        ? `Reservation cancelled. ${amount} has been refunded.`
+        : result.refund_status === 'queued_for_retry'
+          ? `Reservation cancelled. The ${amount} refund is queued for retry.`
+          : result.refund_status === 'processing'
+            ? `Reservation cancelled. The ${amount} refund is processing.`
+            : 'Reservation cancelled. No external payment was captured.')
+    } catch (e) {
+      setError(e.message)
+    } finally {
+      setBusy(false)
+    }
+  }
+
   async function submitJob(e) {
     e.preventDefault()
     setBusy(true); setError(null)
     try {
       const { job_id } = await api.submitJob(reservation.reservation_id, {
-        image, command: ['/bin/sh', '-c', command], timeout_seconds: 60,
+        image, command: buildJobCommand(templateId, command), timeout_seconds: 60, use_gpu: useGpu,
       })
       setStatus('running')
-      setJob({ job_id, status: 'running' })
+      setJob({ job_id, status: 'running', gpu_requested: useGpu, gpu_attached: false })
       pollRef.current = setInterval(async () => {
         try {
           const j = await api.getJob(job_id)
@@ -70,7 +110,7 @@ export default function ActiveReservation({ reservation, onSettled }) {
         } catch { /* transient poll failure, try again next tick */ }
       }, 1000)
     } catch (e) {
-      setError(e.message)
+      setError(jobCapacityError(e))
     } finally {
       setBusy(false)
     }
@@ -99,7 +139,7 @@ export default function ActiveReservation({ reservation, onSettled }) {
             </span>
           )}
         </div>
-        <div className="mt-1">GPU: {reservation.node_model ?? 'Provider GPU node'}</div>
+        <div className="mt-1">Machine: {reservation.node_model ?? 'Compute node'}</div>
         {reservation.node_id && (
           <div className="text-xs text-sky-800">Node {reservation.node_id}</div>
         )}
@@ -108,12 +148,11 @@ export default function ActiveReservation({ reservation, onSettled }) {
             Slot: {new Date(reservation.starts_at).toLocaleString()} – {new Date(reservation.ends_at).toLocaleString()}
           </div>
         )}
-        <div className="mt-2 border-t border-sky-200 pt-2 text-xs">
-          GPU access for this job: <strong>not enabled</strong>. The current job form runs the command on the provider's machine using CPU only.
-        </div>
+        {!job && <JobGpuDetails reservedGpu={reservation.reserved_gpu_model ?? (reservation.gpu_available ? reservation.node_model : null)} />}
       </div>
 
       {error && <div className="mb-3 rounded bg-red-50 px-3 py-2 text-sm text-red-700">{error}</div>}
+      {cancelMessage && <div className="mb-3 rounded bg-emerald-50 px-3 py-2 text-sm text-emerald-800">{cancelMessage}</div>}
 
       {status === 'held' && (
         <button onClick={confirm} disabled={busy}
@@ -124,21 +163,23 @@ export default function ActiveReservation({ reservation, onSettled }) {
 
       {status === 'confirmed' && (
         <form onSubmit={submitJob} className="grid gap-2">
-          <label className="text-sm">
-            <span className="font-medium text-neutral-600">Docker image</span>
-            <input value={image} onChange={(e) => setImage(e.target.value)}
-              className="mt-1 w-full rounded border border-neutral-300 px-2 py-1 font-mono text-sm" />
-          </label>
-          <label className="text-sm">
-            <span className="font-medium text-neutral-600">Command (shell)</span>
-            <input value={command} onChange={(e) => setCommand(e.target.value)}
-              className="mt-1 w-full rounded border border-neutral-300 px-2 py-1 font-mono text-sm" />
-          </label>
-          <button disabled={busy}
+          <JobTemplatePicker
+            templateId={templateId} setTemplateId={setTemplateId}
+            image={image} setImage={setImage} command={command} setCommand={setCommand}
+            useGpu={useGpu} setUseGpu={setUseGpu} gpuAvailable={reservation.gpu_available === true}
+          />
+          <button disabled={busy || !canSubmitTemplate}
             className="mt-1 rounded bg-neutral-800 px-4 py-2 font-medium text-white hover:bg-neutral-900 disabled:opacity-50">
             {busy ? 'Submitting…' : 'Submit Job'}
           </button>
         </form>
+      )}
+
+      {((['held', 'confirmed'].includes(status) && !job) || ['starting', 'running'].includes(job?.status)) && (
+        <button type="button" onClick={cancel} disabled={busy || Boolean(job?.cancel_requested_at)}
+          className="mt-3 rounded border border-rose-300 px-4 py-2 text-sm font-medium text-rose-700 hover:bg-rose-50 disabled:opacity-50">
+          {job?.cancel_requested_at ? 'Cancellation pending' : busy ? 'Cancelling…' : job ? 'Cancel job' : 'Cancel reservation'}
+        </button>
       )}
 
       {job && (
@@ -146,6 +187,10 @@ export default function ActiveReservation({ reservation, onSettled }) {
           <div className="mb-1 font-medium text-neutral-700">
             Job {job.job_id?.slice(0, 8)} — {job.status}
           </div>
+          <JobGpuDetails job={job} reservedGpu={job.reserved_gpu_model ?? reservation.reserved_gpu_model ?? (reservation.gpu_available ? reservation.node_model : null)} />
+          {job.stderr && !['queued', 'starting', 'running'].includes(job.status) && (
+            <pre aria-label="Job errors" className="mt-2 max-h-40 overflow-auto whitespace-pre-wrap rounded bg-red-50 p-2 text-xs text-red-800">{job.stderr}</pre>
+          )}
           {job.stdout !== undefined && job.status !== 'running' && (
             <pre className="mt-2 max-h-40 overflow-auto rounded bg-neutral-900 p-2 text-xs text-neutral-100">
 {job.stdout || '(no output)'}

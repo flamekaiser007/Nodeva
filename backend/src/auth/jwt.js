@@ -4,14 +4,15 @@
 // an actual user complaint, not before.
 //
 // Rotation IS supported, though, and separately from refresh tokens: with
-// a 24h expiry, rotating JWT_SECRET is already a bounded problem (worst
-// case, everyone is logged out within a day), but "everyone logged out the
+// an 8h expiry for new tokens, rotating JWT_SECRET has a bounded window,
+// but "everyone logged out the
 // moment ops rotates a secret" is still a real, avoidable disruption for
 // something that should be routine. See requireJwtVerificationSecrets.
 
+import { randomUUID } from 'node:crypto';
 import jwt from 'jsonwebtoken';
 
-const EXPIRES_IN = '24h';
+const EXPIRES_IN = '8h';
 
 export function requireJwtSecret() {
   const secret = process.env.JWT_SECRET;
@@ -47,8 +48,8 @@ export function requireJwtVerificationSecrets() {
   return [current, ...previous];
 }
 
-export function signSession(secret, { userId, email }) {
-  return jwt.sign({ sub: userId, email }, secret, { expiresIn: EXPIRES_IN });
+export function signSession(secret, { userId, email, sessionVersion = 0 }) {
+  return jwt.sign({ sub: userId, email, sessionVersion }, secret, { expiresIn: EXPIRES_IN, jwtid: randomUUID() });
 }
 
 /** `secrets` may be a single string (unchanged call sites keep working) or
@@ -62,8 +63,8 @@ export function verifySession(secrets, token) {
   let lastError;
   for (const secret of list) {
     try {
-      const payload = jwt.verify(token, secret);
-      return { userId: payload.sub, email: payload.email };
+      const payload = jwt.verify(token, secret, { algorithms: ['HS256'] });
+      return { userId: payload.sub, email: payload.email, sessionVersion: payload.sessionVersion ?? 0, expiresAt: payload.exp };
     } catch (e) {
       lastError = e;
     }

@@ -19,6 +19,7 @@ implements the controls below — each one verified against a real container in
 | All Linux capabilities dropped | `--cap-drop=ALL` | `CAP_SYS_ADMIN`-class escapes, raw sockets, mount manipulation |
 | No privilege escalation | `--security-opt=no-new-privileges` | setuid binaries inside the image granting root |
 | Read-only root filesystem | `--read-only` | Persisting a backdoor, tampering with the runtime |
+| Bounded container logs | `--log-driver local --log-opt max-size=2m --log-opt max-file=2` and bounded reads | Excessive job output consuming host disk or worker memory |
 | Writable space is scoped and capped | `--tmpfs /tmp:size=64m` + one bind-mounted workspace dir | Filling the provider's disk; anything written outside `/workspace` simply fails |
 | No network | `--network none` | Exfiltrating data, scanning the provider's LAN, joining a botnet, reaching other tenants |
 | Memory ceiling, no swap growth | `--memory` + equal `--memory-swap` | One job swamping host RAM and swap, degrading every other job and the provider's own use of the machine |
@@ -56,13 +57,14 @@ explicitly accept the residual risk.
   runtime. `jobs/imageAllowlist.js` makes the policy decision this doc used
   to leave open: `POST /reservations/:id/jobs` now rejects (400, before the
   worker ever sees it) any image whose repository isn't on a configured
-  allowlist (`ALLOWED_IMAGE_REPOS`; defaults to a handful of Docker Hub
-  official images -- `alpine`, `python`, `pytorch/pytorch`, etc.). This
+  allowlist (`ALLOWED_IMAGE_REPOS`; defaults to Docker Hub official images
+  plus the curated `jrottenberg/ffmpeg` and `nytimes/blender` images used by
+  the built-in templates). This
   stops a wholly arbitrary, attacker-controlled image -- the direct version
   of the attack this bullet named. It does **not** pin digests: a tag like
   `python:3.12` can still be re-pointed to different content over time by
-  whoever controls that repo. The allowlist's default trusts Docker Hub's
-  official-image maintenance process; that is trust in a maintainer, not a
+  whoever controls that repo. The allowlist's default trusts each included
+  image maintainer; that is trust in a maintainer, not a
   cryptographic guarantee. Requiring digest pins (`python@sha256:...`)
   would close that remaining gap but trades away usability (a user must
   resolve and supply a digest for every job) -- a deliberate scope cut for

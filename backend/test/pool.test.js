@@ -14,11 +14,11 @@ test('SSL is off by default -- local dev and CI connect over a plaintext link', 
   pool.end();
 });
 
-test('PGSSL=true enables SSL without cert validation, for a managed host (Render, RDS, etc.)', () => {
+test('PGSSL=true enables SSL with certificate validation', () => {
   process.env.PGSSL = 'true';
   try {
     const pool = createPool(URL);
-    assert.deepEqual(pool.options.ssl, { rejectUnauthorized: false });
+    assert.deepEqual(pool.options.ssl, { rejectUnauthorized: true });
     pool.end();
   } finally {
     delete process.env.PGSSL;
