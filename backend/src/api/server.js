@@ -32,7 +32,7 @@ import {
   registry, metricsMiddleware, reservationsCreatedTotal, reservationsSettledTotal,
   jobsSubmittedTotal, disputeResolutionsTotal,
 } from '../observability/metrics.js';
-import { createEmailSenderFromEnv, resetPasswordEmailBody } from '../auth/email.js';
+import { createEmailSenderFromEnv, createResendEmailSenderFromEnv, resetPasswordEmailBody } from '../auth/email.js';
 import {
   createGatewayFromEnv, verifyPaymentSignature, verifyWebhookSignature,
 } from '../payments/razorpay.js';
@@ -55,7 +55,12 @@ const TERMINAL_JOB_STATUSES = new Set(
 const DUMMY_HASH_FOR_TIMING_SAFETY =
   '$2b$12$S166KyDHkghng0qE2TtfReFNZp3CAGlX/iFL1s1XgwlQrPyOrKtZi';
 
-export function createApp(pool, { paymentGateway, emailSender: mailer = createEmailSenderFromEnv(), supportEmail = process.env.SUPPORT_EMAIL } = {}) {
+export function createApp(pool, {
+  paymentGateway,
+  emailSender: mailer = createEmailSenderFromEnv(),
+  supportEmail = process.env.SUPPORT_EMAIL,
+  supportEmailSender = createResendEmailSenderFromEnv() ?? mailer,
+} = {}) {
   const app = express();
   const jwtSecret = requireJwtSecret();
   // Signing always uses the single current secret (jwtSecret, above);
@@ -391,15 +396,15 @@ export function createApp(pool, { paymentGateway, emailSender: mailer = createEm
       return res.status(400).json({ error: 'invalid_question' });
     }
     const recipient = supportEmail?.trim() ?? '';
-    if (!isEmail(recipient) || !mailer) {
+    if (!isEmail(recipient) || !supportEmailSender) {
       return res.status(503).json({ error: 'support_email_unavailable' });
     }
     try {
-      const result = await mailer.send({
+      const result = await supportEmailSender.send({
         to: recipient, replyTo, subject: 'Question from NODEVA FAQ',
         text: `Reply email: ${replyTo}\n\n${text}`,
       });
-      if (!result?.accepted?.length) throw new Error('SMTP did not accept the support message');
+      if (!result?.accepted?.length) throw new Error('Mail provider did not accept the support message');
       res.status(201).json({ sent: true });
     } catch (error) {
       logger.warn('support question delivery failed', { code: error.code });

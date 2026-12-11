@@ -2,6 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
 import { createApp } from '../src/api/server.js';
+import { createResendEmailSenderFromEnv } from '../src/auth/email.js';
 
 process.env.JWT_SECRET ??= crypto.randomBytes(32).toString('hex');
 
@@ -24,6 +25,43 @@ test('FAQ questions are validated and delivered only to the configured inbox', a
   assert.equal(sent[0].to, 'support@example.test');
   assert.equal(sent[0].replyTo, 'renter@example.test');
   assert.ok(sent[0].text.includes(question));
+});
+
+test('FAQ submits an HTTPS email through Resend and reports rejected sends', async (t) => {
+  const fetchLocal = globalThis.fetch;
+  let providerStatus = 200;
+  const sendRequest = t.mock.method(globalThis, 'fetch', async (url, options) => {
+    assert.equal(url, 'https://api.resend.com/emails');
+    assert.equal(options.method, 'POST');
+    assert.equal(options.headers.Authorization, 'Bearer test-key');
+    assert.deepEqual(JSON.parse(options.body), {
+      from: 'NODEVA <onboarding@resend.dev>',
+      to: ['support@example.test'],
+      subject: 'Question from NODEVA FAQ',
+      text: 'Reply email: renter@example.test\n\nHow do I browse machines?',
+      reply_to: 'renter@example.test',
+    });
+    return Response.json({ id: 'test-message' }, { status: providerStatus });
+  });
+  const { app } = createApp(null, {
+    supportEmail: 'support@example.test',
+    supportEmailSender: createResendEmailSenderFromEnv({ RESEND_API_KEY: 'test-key' }),
+  });
+  const server = app.listen(0, '127.0.0.1');
+  t.after(() => server.close());
+  await new Promise((resolve) => server.once('listening', resolve));
+  const submit = () => fetchLocal(`http://127.0.0.1:${server.address().port}/support/questions`, {
+    method: 'POST', headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ email: 'renter@example.test', question: 'How do I browse machines?' }),
+  });
+  const accepted = await submit();
+  assert.equal(accepted.status, 201);
+  assert.deepEqual(await accepted.json(), { sent: true });
+  providerStatus = 403;
+  const rejected = await submit();
+  assert.equal(rejected.status, 502);
+  assert.deepEqual(await rejected.json(), { error: 'question_delivery_failed' });
+  assert.equal(sendRequest.mock.callCount(), 2);
 });
 
 test('FAQ delivery and password reset are unavailable without SMTP', async (t) => {

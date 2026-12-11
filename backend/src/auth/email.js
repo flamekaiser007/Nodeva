@@ -33,6 +33,32 @@ export function createEmailSenderFromEnv(env = process.env) {
   return null;
 }
 
+export function createResendEmailSenderFromEnv(env = process.env) {
+  const apiKey = env.RESEND_API_KEY?.trim();
+  if (!apiKey) return null;
+
+  const from = env.RESEND_FROM?.trim() || 'NODEVA <onboarding@resend.dev>';
+  return {
+    async send({ to, subject, text, replyTo }) {
+      const response = await fetch('https://api.resend.com/emails', {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${apiKey}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ from, to: [to], subject, text, reply_to: replyTo }),
+        signal: AbortSignal.timeout(8_000),
+      });
+      if (!response.ok) {
+        await response.body?.cancel();
+        throw Object.assign(new Error('Resend rejected the support message'), {
+          code: `resend_http_${response.status}`,
+        });
+      }
+      const { id } = await response.json();
+      if (!id) throw new Error('Resend did not return a message ID');
+      return { messageId: id, accepted: [to] };
+    },
+  };
+}
+
 export function resetPasswordEmailBody(resetUrl) {
   return (
     `Someone (hopefully you) asked to reset the password on your NODEVA account.\n\n` +

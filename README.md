@@ -975,8 +975,9 @@ does not get centrally deployed (the worker deliberately doesn't).
 
 ### FAQ question delivery
 
-Set `SUPPORT_EMAIL` to the inbox that should receive FAQ questions. Configure
-`SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, and `SMTP_PASS` on the backend, plus
+Set `SUPPORT_EMAIL` to the inbox that should receive FAQ questions. On Render
+Free, follow the [HTTPS email setup](docs/deployment.md#faq-email-on-render-free).
+For SMTP, configure `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, and `SMTP_PASS`, plus
 `SMTP_FROM` if your provider requires a verified sender address. Restart the
 backend after updating its environment. Replies go to the email supplied on
-the form. Without SMTP and a recipient, the form reports that delivery is unavailable.
+the form.

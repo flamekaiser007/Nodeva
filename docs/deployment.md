@@ -40,6 +40,24 @@ credentials, and LAN certificate keys stay on the development machine.
   `SMTP_PORT`, `SMTP_USER`, and `SMTP_PASS` are configured. With SMTP disabled,
   reset requests return HTTP 503 before creating a token.
 
+### FAQ email on Render Free
+
+Set these variables on the Render web service and redeploy:
+
+| Key | Value |
+| --- | --- |
+| `SUPPORT_EMAIL` | The inbox that should receive FAQ submissions |
+| `RESEND_API_KEY` | A Resend API key with Sending access. Store it in Render's Environment settings. |
+| `RESEND_FROM` | Optional sender on a domain verified in Resend. Defaults to `NODEVA <onboarding@resend.dev>`. |
+
+The default sender can only deliver to the email address associated with the
+Resend account. For a different support inbox, verify a sending domain and set
+`RESEND_FROM` to an address on that domain. Submit one question on the deployed
+FAQ page and check the recipient's inbox for `Question from NODEVA FAQ`.
+
+The Resend configuration applies to FAQ submissions. Password reset uses the
+backend's SMTP settings.
+
 ### HTTPS for local-network access
 
 Use a certificate trusted by the devices connecting to NODEVA. Its subject
