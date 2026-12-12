@@ -22,10 +22,15 @@ export default function ProviderDashboard() {
   const [calendarNodeId, setCalendarNodeId] = useState(null)
   const [calendarOpen, setCalendarOpen] = useState(false)
   const calendarRef = useRef(null)
+  const enrollmentRef = useRef(null)
 
   useEffect(() => {
     if (calendarOpen && calendarNodeId) calendarRef.current?.focus()
   }, [calendarOpen, calendarNodeId])
+
+  useEffect(() => {
+    if (showEnroll) enrollmentRef.current?.focus()
+  }, [showEnroll])
 
   async function load() {
     try {
@@ -111,13 +116,12 @@ export default function ProviderDashboard() {
           <div className="flex flex-wrap items-center gap-2">
             <CalendarToggle open={calendarOpen} onClick={() => setCalendarOpen((value) => !value)} />
             <button onClick={() => setShowEnroll((s) => !s)}
-              aria-expanded={showEnroll} className="rounded-lg bg-[#123b32] px-3 py-2 text-sm font-semibold text-white hover:bg-emerald-800">
+              aria-expanded={showEnroll} aria-controls={showEnroll ? 'provider-enrollment-form' : undefined}
+              className="rounded-lg bg-[#123b32] px-3 py-2 text-sm font-semibold text-white hover:bg-emerald-800">
               {showEnroll ? 'Close enrollment' : 'Enroll a node'}
             </button>
           </div>
         </div>
-
-        {showEnroll && <EnrollNodeForm onEnrolled={(existingId) => { setExistingNodeId(existingId ?? null); setShowEnroll(false); load() }} />}
 
         {nodes.length === 0 && !showEnroll && (
           <div className="rounded-lg border border-dashed border-neutral-300 bg-neutral-50 p-6 text-center text-neutral-500">
@@ -125,12 +129,13 @@ export default function ProviderDashboard() {
           </div>
         )}
 
-        <div className="mt-4 grid gap-3">
+        {(existingNodeId || nodes.length > 0) && <div className="grid gap-3">
           {existingNodeId && <p role="status" className="text-sm text-neutral-600">This identity is already enrolled. Reconnect the worker for machine <code>{existingNodeId}</code> below.</p>}
           {nodes.map((n) => <NodeCard key={n.node_id} node={n} onRetired={load}
             onSchedule={() => openCalendar(n.node_id)} />)}
-        </div>
+        </div>}
       </section>
+      {showEnroll && <EnrollNodeForm formRef={enrollmentRef} onEnrolled={(existingId) => { setExistingNodeId(existingId ?? null); setShowEnroll(false); load() }} />}
       {calendarOpen && <section ref={calendarRef} tabIndex={-1} id="provider-availability-calendar" aria-labelledby="provider-schedule"
         className="rounded-xl border border-[#dbe5df] bg-white p-4 shadow-sm">
         <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
@@ -158,29 +163,31 @@ export default function ProviderDashboard() {
           </>
         ) : <CalendarEmptyState />}
       </section>}
-      <section aria-labelledby="provider-earnings" className="space-y-3">
-        <h2 id="provider-earnings" className="text-xl font-semibold tracking-tight text-neutral-900">Earnings &amp; reputation</h2>
-        <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
-          <Stat label="Today" value={paise(earnings.today_paise)} />
-          <Stat label="This week" value={paise(earnings.week_paise)} />
-          <Stat label="This month" value={paise(earnings.month_paise)} />
-          <Stat label="All time" value={paise(earnings.available_paise)} />
-        </div>
-
-        <div className="rounded-lg border border-neutral-200 bg-white p-4">
-          <div className="flex items-center justify-between text-sm">
-            <span className="font-medium text-neutral-700">Reputation</span>
-            <span className="text-neutral-500">
-              {reputation.jobs_total} jobs
-              {reputation.reliability !== null && (
-                <> · {(reputation.reliability * 100).toFixed(0)}% reliable</>
-              )}
-            </span>
+      <details className="rounded-2xl border border-[#dbe5df] bg-white p-4 shadow-sm sm:p-6" open={disputes.length > 0}>
+        <summary className="cursor-pointer text-lg font-semibold tracking-tight text-neutral-900">Earnings &amp; reputation</summary>
+        <div className="mt-4 space-y-3">
+          <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+            <Stat label="Today" value={paise(earnings.today_paise)} />
+            <Stat label="This week" value={paise(earnings.week_paise)} />
+            <Stat label="This month" value={paise(earnings.month_paise)} />
+            <Stat label="All time" value={paise(earnings.available_paise)} />
           </div>
-        </div>
 
-        {disputes.length > 0 && <DisputeHistory disputes={disputes} />}
-      </section>
+          <div className="rounded-lg border border-neutral-200 bg-white p-4">
+            <div className="flex items-center justify-between text-sm">
+              <span className="font-medium text-neutral-700">Reputation</span>
+              <span className="text-neutral-500">
+                {reputation.jobs_total} jobs
+                {reputation.reliability !== null && (
+                  <> · {(reputation.reliability * 100).toFixed(0)}% reliable</>
+                )}
+              </span>
+            </div>
+          </div>
+
+          {disputes.length > 0 && <DisputeHistory disputes={disputes} />}
+        </div>
+      </details>
     </div>
   )
 }
@@ -634,7 +641,7 @@ function HardwareMismatchNotice({ mismatches }) {
   )
 }
 
-function EnrollNodeForm({ onEnrolled }) {
+function EnrollNodeForm({ formRef, onEnrolled }) {
   // One platform choice for BOTH snippets below -- see PlatformSnippet.
   const [isWindows, setIsWindows] = useState(defaultIsWindows)
   const [pubKey, setPubKey] = useState('')
@@ -741,119 +748,131 @@ function EnrollNodeForm({ onEnrolled }) {
   }
 
   return (
-    <form onSubmit={submit} className="grid gap-3 rounded-lg border border-neutral-200 bg-white p-4">
-      <section aria-labelledby="provider-app-setup" className="rounded-xl border border-[#dbe5df] bg-[#f3f8f4] p-4 text-sm text-[#284b3c]">
-        <h3 id="provider-app-setup" className="font-semibold text-[#153c32]">Use the NODEVA Provider app</h3>
-        <p className="mt-1">Choose a CPU-sharing preview for your computer. The launcher sets up Python and the container engine inside its managed Linux environment.</p>
-        <div className="mt-3 grid grid-cols-2 gap-2" aria-label="Provider preview downloads">
-          {[
-            ['Windows x64', 'NODEVA-Provider-Windows-x64.zip'],
-            ['Linux x64', 'NODEVA-Provider-Linux-x86_64.tar.gz'],
-          ].map(([platform, filename]) => (
-            <a key={filename} href={`https://github.com/flamekaiser007/Nodeva/releases/download/provider-preview-v0.1.1/${filename}`}
-              className="flex min-h-11 items-center justify-center gap-2 rounded-lg border border-[#baccbf] bg-white px-2 py-2 text-center text-xs font-semibold text-[#153c32] hover:bg-emerald-50 sm:text-sm"
-              aria-label={`Download NODEVA Provider for ${platform}`}>
-              <span aria-hidden="true">↓</span>{platform}
-            </a>
-          ))}
-        </div>
-        <p className="mt-2 text-xs">CPU jobs only. Windows may need administrator approval to enable WSL 2. Ubuntu and Debian may ask to install virtualization tools. See the setup guide for platform and signing requirements.</p>
-        <ol className="mt-2 list-decimal space-y-1 pl-5">
-          <li>Open the app or launcher on the computer you’re sharing. Choose the setup option and copy its public identity.</li>
-          <li>Paste the copied identity below, set the hourly price and availability, and enroll the machine.</li>
-          <li>Open <strong>Worker identity and controls</strong> on the machine’s card. Enter its Node ID and price in paise per hour in the app, then click <strong>Start sharing</strong>.</li>
-        </ol>
-        <a href="https://github.com/flamekaiser007/Nodeva/blob/codex/public-deployment/worker/provider/README.md"
-          className="mt-2 inline-block font-semibold text-[#245943] underline underline-offset-2">Read the provider preview setup guide</a>
-      </section>
-      <section aria-labelledby="provider-mac-setup" className="rounded-xl border border-[#dbe5df] bg-white p-4 text-sm text-[#284b3c]">
-        <h3 id="provider-mac-setup" className="font-semibold text-[#153c32]">Mac setup requirements</h3>
-        <p className="mt-1">Apple chip and Intel Macs use the manual worker for CPU sharing. Install these on the Mac you want to share:</p>
-        <ul className="mt-2 list-disc space-y-1 pl-5">
-          <li>Python 3.11 or newer with pip</li>
-          <li>Git</li>
-          <li>Docker Desktop for your Mac’s chip. Open it and wait for Docker to start.</li>
-        </ul>
-        <details className="mt-3 rounded-lg border border-[#dbe5df] p-3">
-          <summary className="cursor-pointer font-semibold text-[#153c32]">Install with Homebrew</summary>
-          <div className="mt-2 grid gap-2">
-            <p>Install <a href="https://brew.sh/" className="font-medium underline">Homebrew</a> if you need it. Then run these commands in Terminal.</p>
-            <CommandSnippet command={'brew install python@3.13 git\nbrew install --cask docker-desktop'} copyLabel="Copy Homebrew install commands" />
-            <p className="text-xs">If you’re using a Docker installer below, skip the second command. Before installing the worker, create and activate a Python environment in the same Terminal.</p>
-            <CommandSnippet command={'python3.13 -m venv "$HOME/.nodeva-venv"\nsource "$HOME/.nodeva-venv/bin/activate"'} copyLabel="Copy Python environment commands" />
+    <form ref={formRef} id="provider-enrollment-form" tabIndex={-1} onSubmit={submit} aria-labelledby="provider-enrollment" className="grid min-w-0 gap-5 rounded-2xl border border-[#dbe5df] bg-white p-4 shadow-sm sm:p-6">
+      <div>
+        <h2 id="provider-enrollment" className="text-xl font-semibold tracking-tight text-neutral-900">Enroll a machine</h2>
+        <p className="mt-1 text-sm text-neutral-600">Set up the worker on the machine you’re sharing, then paste its public identity.</p>
+      </div>
+      <div className="grid min-w-0 gap-2">
+        <details name="provider-setup" className="rounded-xl border border-[#dbe5df] bg-[#f3f8f4] p-3 text-sm text-[#284b3c]">
+          <summary className="cursor-pointer font-semibold text-[#153c32]">Windows &amp; Linux setup</summary>
+          <p className="mt-1">Choose a CPU-sharing preview for your computer. The launcher sets up Python and the container engine inside its managed Linux environment.</p>
+          <div className="mt-3 grid grid-cols-2 gap-2" aria-label="Provider preview downloads">
+            {[
+              ['Windows x64', 'NODEVA-Provider-Windows-x64.zip'],
+              ['Linux x64', 'NODEVA-Provider-Linux-x86_64.tar.gz'],
+            ].map(([platform, filename]) => (
+              <a key={filename} href={`https://github.com/flamekaiser007/Nodeva/releases/download/provider-preview-v0.1.1/${filename}`}
+                className="flex min-h-11 items-center justify-center gap-2 rounded-lg border border-[#baccbf] bg-white px-2 py-2 text-center text-xs font-semibold text-[#153c32] hover:bg-emerald-50 sm:text-sm"
+                aria-label={`Download NODEVA Provider for ${platform}`}>
+                <span aria-hidden="true">↓</span>{platform}
+              </a>
+            ))}
+          </div>
+          <p className="mt-2 text-xs">CPU jobs only. Windows may need administrator approval to enable WSL 2. Ubuntu and Debian may ask to install virtualization tools. See the setup guide for platform and signing requirements.</p>
+          <ol className="mt-2 list-decimal space-y-1 pl-5">
+            <li>Open the app or launcher on the computer you’re sharing. Choose the setup option and copy its public identity.</li>
+            <li>Paste the copied identity below, set the hourly price and availability, and enroll the machine.</li>
+            <li>Open <strong>Worker identity and controls</strong> on the machine’s card. Enter its Node ID and price in paise per hour in the app, then click <strong>Start sharing</strong>.</li>
+          </ol>
+          <a href="https://github.com/flamekaiser007/Nodeva/blob/codex/public-deployment/worker/provider/README.md"
+            className="mt-2 inline-block font-semibold text-[#245943] underline underline-offset-2">Read the provider preview setup guide</a>
+        </details>
+        <details name="provider-setup" className="rounded-xl border border-[#dbe5df] bg-[#f3f8f4] p-3 text-sm text-[#284b3c]">
+          <summary className="cursor-pointer font-semibold text-[#153c32]">Mac setup requirements</summary>
+          <p className="mt-1">Apple chip and Intel Macs use the manual worker for CPU sharing. Install these on the Mac you want to share:</p>
+          <ul className="mt-2 list-disc space-y-1 pl-5">
+            <li>Python 3.11 or newer with pip</li>
+            <li>Git</li>
+            <li>Docker Desktop for your Mac’s chip. Open it and wait for Docker to start.</li>
+          </ul>
+          <details className="mt-3 rounded-lg border border-[#dbe5df] p-3">
+            <summary className="cursor-pointer font-semibold text-[#153c32]">Install with Homebrew</summary>
+            <div className="mt-2 grid gap-2">
+              <p>Install <a href="https://brew.sh/" className="font-medium underline">Homebrew</a> if you need it. Then run these commands in Terminal.</p>
+              <CommandSnippet command={'brew install python@3.13 git\nbrew install --cask docker-desktop'} copyLabel="Copy Homebrew install commands" />
+              <p className="text-xs">If you’re using a Docker installer below, skip the second command. Before installing the worker, create and activate a Python environment in the same Terminal.</p>
+              <CommandSnippet command={'python3.13 -m venv "$HOME/.nodeva-venv"\nsource "$HOME/.nodeva-venv/bin/activate"'} copyLabel="Copy Python environment commands" />
+            </div>
+          </details>
+          <p className="mt-3 font-semibold text-[#153c32]">Download Docker Desktop</p>
+          <div className="mt-2 flex flex-wrap gap-2">
+            <a href="https://desktop.docker.com/mac/main/arm64/Docker.dmg" aria-label="Download Docker Desktop for Apple chip"
+              className="rounded-lg border border-[#baccbf] px-3 py-2 font-medium text-[#153c32] hover:bg-emerald-50">Apple chip (.dmg)</a>
+            <a href="https://desktop.docker.com/mac/main/amd64/Docker.dmg" aria-label="Download Docker Desktop for Intel chip"
+              className="rounded-lg border border-[#baccbf] px-3 py-2 font-medium text-[#153c32] hover:bg-emerald-50">Intel chip (.dmg)</a>
+          </div>
+          <p className="mt-2 text-xs">Open Docker Desktop and wait for <code>docker info</code> to show a Server section. Then open the manual worker setup below and run the macOS / Linux commands in Terminal.</p>
+        </details>
+        <details name="provider-setup" className="rounded-xl border border-[#dbe5df] p-3 text-sm text-neutral-600">
+          <summary className="cursor-pointer font-semibold text-[#153c32]">Manual worker setup for Windows, Linux, and macOS</summary>
+          <div className="mt-3 space-y-3">
+            <ul className="list-disc space-y-1 pl-5">
+              <li><strong>Windows.</strong> Install Python 3.11+ and start Docker Desktop in Linux-container mode. Use the Windows commands below in PowerShell.</li>
+              <li><strong>Linux.</strong> Install Python 3.11+ and start Docker Engine. Run the worker from an account that can access Docker.</li>
+            <li><strong>macOS.</strong> Follow the Mac setup requirements above, then run the macOS / Linux commands below in Terminal.</li>
+            </ul>
+            <p className="text-xs text-neutral-600">
+              <strong>Manual worker commands.</strong> Install Git as well. Use a Python virtual environment if your OS manages system Python packages. Run the commands on the machine you’re sharing.
+            </p>
+            <PlatformSnippet isWindows={isWindows} setIsWindows={setIsWindows}
+              unix={`python3 -m pip install "nodeva-worker @ git+https://github.com/flamekaiser007/Nodeva.git#subdirectory=worker"`}
+              windows={`py -3 -m pip install "nodeva-worker @ git+https://github.com/flamekaiser007/Nodeva.git#subdirectory=worker"`}
+            />
+            <p className="text-xs text-neutral-500">
+              Start Docker, then run this and paste its output below (the worker generates and
+              keeps the private key -- it never leaves that machine). This also
+              fills in your GPU details and the CPU and RAM available to containers:
+            </p>
+            <PlatformSnippet isWindows={isWindows} setIsWindows={setIsWindows}
+              unix={`nodeva-identity`}
+              windows={`nodeva-identity`}
+            />
           </div>
         </details>
-        <p className="mt-3 font-semibold text-[#153c32]">Download Docker Desktop</p>
-        <div className="mt-2 flex flex-wrap gap-2">
-          <a href="https://desktop.docker.com/mac/main/arm64/Docker.dmg" aria-label="Download Docker Desktop for Apple chip"
-            className="rounded-lg border border-[#baccbf] px-3 py-2 font-medium text-[#153c32] hover:bg-emerald-50">Apple chip (.dmg)</a>
-          <a href="https://desktop.docker.com/mac/main/amd64/Docker.dmg" aria-label="Download Docker Desktop for Intel chip"
-            className="rounded-lg border border-[#baccbf] px-3 py-2 font-medium text-[#153c32] hover:bg-emerald-50">Intel chip (.dmg)</a>
-        </div>
-        <p className="mt-2 text-xs">Open Docker Desktop and wait for <code>docker info</code> to show a Server section. Then open the manual worker setup below and run the macOS / Linux commands in Terminal.</p>
-      </section>
-      <details className="rounded-xl border border-[#dbe5df] p-3 text-sm text-neutral-600">
-        <summary className="cursor-pointer font-semibold text-[#153c32]">Manual worker setup for Windows, Linux, and macOS</summary>
-        <div className="mt-3 space-y-3">
-          <ul className="list-disc space-y-1 pl-5">
-            <li><strong>Windows.</strong> Install Python 3.11+ and start Docker Desktop in Linux-container mode. Use the Windows commands below in PowerShell.</li>
-            <li><strong>Linux.</strong> Install Python 3.11+ and start Docker Engine. Run the worker from an account that can access Docker.</li>
-            <li><strong>macOS.</strong> Install Python 3.11+ with pip and Git, then start Docker Desktop. Run the macOS / Linux commands below in Terminal.</li>
-          </ul>
-          <p className="text-xs text-neutral-600">
-            <strong>Manual worker commands.</strong> Install Git as well. Use a Python virtual environment if your OS manages system Python packages. Run the commands on the machine you’re sharing.
-          </p>
-          <PlatformSnippet isWindows={isWindows} setIsWindows={setIsWindows}
-            unix={`python3 -m pip install "nodeva-worker @ git+https://github.com/flamekaiser007/Nodeva.git#subdirectory=worker"`}
-            windows={`py -3 -m pip install "nodeva-worker @ git+https://github.com/flamekaiser007/Nodeva.git#subdirectory=worker"`}
-          />
-          <p className="text-xs text-neutral-500">
-            Start Docker, then run this and paste its output below (the worker generates and
-            keeps the private key -- it never leaves that machine). This also
-            fills in your GPU details and the CPU and RAM available to containers:
-          </p>
-          <PlatformSnippet isWindows={isWindows} setIsWindows={setIsWindows}
-            unix={`nodeva-identity`}
-            windows={`nodeva-identity`}
-          />
-        </div>
-      </details>
-      <label className="grid gap-1 text-sm font-medium">Public identity
-        <input required placeholder="Paste the public identity JSON" value={pubKey}
-          onChange={(e) => handlePaste(e.target.value)}
-          className="rounded border border-neutral-300 px-2 py-1 font-mono text-sm font-normal" />
-      </label>
-      {detected?.length > 0 && (
-        <p className="text-xs text-emerald-700">
-          ✓ Detected from your machine: {detected.join(', ')}. Double-check
-          below before enrolling.
-        </p>
-      )}
-      {detected && (ram === '0' || cores === '0') && <p role="alert" className="text-xs text-amber-700">Once the runtime is ready, get a fresh public identity and paste it again.</p>}
-      {noGpuDetected && (
-        <p className="text-xs text-amber-700">
-          No supported GPU runtime was detected. You can still list this
-          machine as CPU-only. GPU sharing requires a Linux host
-          with a supported NVIDIA, AMD ROCm, or discrete Intel GPU runtime.
-        </p>
-      )}
-      <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
-        <LabeledInput label="GPU model (optional)" disabled={noGpuDetected} value={gpuModel} onChange={setGpuModel} placeholder="leave blank for CPU-only" />
-        <LabeledInput label="VRAM (GB, optional)" disabled={noGpuDetected} type="number" step="any" min={1 / 1024} value={vram} onChange={setVram} placeholder="e.g. 24" />
-        <LabeledInput label="CPU cores" type="number" min="1" value={cores} onChange={setCores} placeholder="e.g. 16" required />
-        <LabeledInput label="RAM (GB)" type="number" min={1 / 1024} step="any" value={ram} onChange={setRam} placeholder="e.g. 32" required />
       </div>
-      <LabeledInput label="Price (₹/hr)" type="number" min="1" step="0.01" value={price} onChange={setPrice} placeholder="e.g. 43" required />
-      <div>
-        <p className="mb-1 text-xs font-medium text-neutral-600">
-          Available for booking from / until (a node with no window is never bookable, no matter what else matches):
-        </p>
-        <div className="grid gap-3 sm:grid-cols-2">
-          <LabeledInput label="Start" type="datetime-local" value={availStart} onChange={setAvailStart} required />
-          <LabeledInput label="End" type="datetime-local" value={availEnd} onChange={setAvailEnd} required />
+      <fieldset className="grid min-w-0 gap-3 border-t border-[#e4ebe6] pt-4" aria-label="Machine details">
+        <h3 className="font-semibold text-[#153c32]">Machine details</h3>
+        <label className="grid gap-1 text-sm font-medium">Public identity
+          <input required placeholder="Paste the public identity JSON" value={pubKey}
+            onChange={(e) => handlePaste(e.target.value)}
+            className="rounded border border-neutral-300 px-2 py-1 font-mono text-sm font-normal" />
+        </label>
+        {detected?.length > 0 && (
+          <p className="text-xs text-emerald-700">
+            ✓ Detected from your machine: {detected.join(', ')}. Double-check
+            below before enrolling.
+          </p>
+        )}
+        {detected && (ram === '0' || cores === '0') && <p role="alert" className="text-xs text-amber-700">Once the runtime is ready, get a fresh public identity and paste it again.</p>}
+        {noGpuDetected && (
+          <p className="text-xs text-amber-700">
+            No supported GPU runtime was detected. You can still list this
+            machine as CPU-only. GPU sharing requires a Linux host
+            with a supported NVIDIA, AMD ROCm, or discrete Intel GPU runtime.
+          </p>
+        )}
+        <div className="grid grid-cols-1 gap-3 min-[400px]:grid-cols-2 sm:grid-cols-4">
+          <LabeledInput label="GPU model (optional)" disabled={noGpuDetected} value={gpuModel} onChange={setGpuModel} placeholder="leave blank for CPU-only" />
+          <LabeledInput label="VRAM (GB, optional)" disabled={noGpuDetected} type="number" step="any" min={1 / 1024} value={vram} onChange={setVram} placeholder="e.g. 24" />
+          <LabeledInput label="CPU cores" type="number" min="1" value={cores} onChange={setCores} placeholder="e.g. 16" required />
+          <LabeledInput label="RAM (GB)" type="number" min={1 / 1024} step="any" value={ram} onChange={setRam} placeholder="e.g. 32" required />
         </div>
-      </div>
-      {error && <div className="text-sm text-red-600">{error}</div>}
+      </fieldset>
+      <fieldset className="grid min-w-0 gap-3 border-t border-[#e4ebe6] pt-4" aria-label="Pricing and availability">
+        <h3 className="font-semibold text-[#153c32]">Pricing and availability</h3>
+        <LabeledInput label="Price (₹/hr)" type="number" min="1" step="0.01" value={price} onChange={setPrice} placeholder="e.g. 43" required />
+        <div>
+          <p className="mb-1 text-xs font-medium text-neutral-600">
+            Renters can book your machine during this window.
+          </p>
+          <div className="grid gap-3 sm:grid-cols-2">
+            <LabeledInput label="Start" type="datetime-local" value={availStart} onChange={setAvailStart} required />
+            <LabeledInput label="End" type="datetime-local" value={availEnd} onChange={setAvailEnd} required />
+          </div>
+        </div>
+      </fieldset>
+      {error && <div role="alert" className="text-sm text-red-600">{error}</div>}
       <button disabled={busy}
         className="rounded bg-neutral-800 px-4 py-2 font-medium text-white hover:bg-neutral-900 disabled:opacity-50">
         {busy ? 'Enrolling…' : 'Enroll this machine'}

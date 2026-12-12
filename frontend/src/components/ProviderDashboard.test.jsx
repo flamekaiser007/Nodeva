@@ -412,18 +412,25 @@ test('a failed addAvailability call shows the real error, not a silent failure',
 // that only worked on macOS/Linux. A real Windows machine hit exactly that.
 // The worker is a pip package now, so enrolling needs no source checkout.
 
-test('app setup appears first and manual commands are collapsed by default', async () => {
+test('enrollment starts with compact setup options and visible machine details', async () => {
   api.providerDashboard.mockResolvedValue(dashboardWithNoNodes())
   render(<ProviderDashboard />)
   fireEvent.click(await screen.findByRole('button', { name: /enroll a node/i }))
   const manualSetup = screen.getByText(/Manual worker setup for Windows/)
   expect(manualSetup.closest('details')).not.toHaveAttribute('open')
-  expect(screen.getByRole('heading', { name: 'Use the NODEVA Provider app' })).toBeVisible()
+  expect(screen.getByRole('form', { name: 'Enroll a machine' })).toHaveFocus()
+  expect(screen.getByLabelText('Public identity')).toBeVisible()
+  expect(screen.getByRole('group', { name: 'Pricing and availability' })).toBeVisible()
+  const appSetup = screen.getByText('Windows & Linux setup')
+  const macSetup = screen.getByText('Mac setup requirements')
+  expect(appSetup.closest('details')).not.toHaveAttribute('open')
+  expect(macSetup.closest('details')).not.toHaveAttribute('open')
+  fireEvent.click(appSetup)
   expect(screen.getAllByRole('link', { name: /Download NODEVA Provider for/ }).map((link) => link.href.split('/').at(-1))).toEqual([
     'NODEVA-Provider-Windows-x64.zip',
     'NODEVA-Provider-Linux-x86_64.tar.gz',
   ])
-  expect(screen.getByRole('heading', { name: 'Mac setup requirements' })).toBeVisible()
+  fireEvent.click(macSetup)
   expect(screen.getByText('Python 3.11 or newer with pip')).toBeVisible()
   expect(screen.getByText('Git')).toBeVisible()
   expect(screen.getByText(/Docker Desktop for your Mac/)).toBeVisible()
@@ -470,6 +477,7 @@ test('the enrollment copy icons copy the full command for the selected platform'
   api.providerDashboard.mockResolvedValue(dashboardWithNoNodes())
   render(<ProviderDashboard />)
   await user.click(await screen.findByRole('button', { name: /enroll a node/i }))
+  await user.click(screen.getByText('Mac setup requirements'))
   await user.click(screen.getByText('Install with Homebrew'))
   await user.click(screen.getByRole('button', { name: 'Copy Homebrew install commands' }))
   expect(await navigator.clipboard.readText()).toBe('brew install python@3.13 git\nbrew install --cask docker-desktop')
@@ -507,6 +515,7 @@ test('one platform choice applies to every snippet in the enroll form', async ()
   api.providerDashboard.mockResolvedValue(dashboardWithNoNodes())
   render(<ProviderDashboard />)
   fireEvent.click(await screen.findByRole('button', { name: /enroll a node/i }))
+  fireEvent.click(screen.getByText(/Manual worker setup for Windows/))
 
   expect(screen.getByText(/^python3 -m pip install /)).toBeInTheDocument()
   fireEvent.click(screen.getAllByRole('button', { name: /^Windows$/ })[0])
