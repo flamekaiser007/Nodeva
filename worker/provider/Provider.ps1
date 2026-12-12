@@ -1,3 +1,5 @@
+param([switch]$SmokeTest)
+
 $ErrorActionPreference = 'Stop'
 $Distro = 'NODEVA-Provider'
 $PlatformUrl = 'https://nodeva-frontend.onrender.com/discover?view=share'
@@ -35,6 +37,7 @@ function Copy-ToGuest {
 function Initialize-Provider {
     & $Wsl --version | Out-Null
     if ($LASTEXITCODE -ne 0) {
+        if ($SmokeTest) { throw 'This test host needs WSL 2 enabled.' }
         Write-Host 'NODEVA needs Windows Subsystem for Linux (WSL 2).'
         $answer = Read-Host 'Enable WSL 2 now? Windows may need to restart [y/N]'
         if ($answer -notmatch '^y$') { return }
@@ -81,7 +84,11 @@ function Initialize-Provider {
     Invoke-Wsl --distribution $Distro --user root --cd / --exec /usr/bin/chown nodeva:nodeva /home/nodeva/.nodeva/worker.whl.zip
     Invoke-Guest install
     $identity = Invoke-Guest identity | Select-Object -Last 1
-    $null = $identity | ConvertFrom-Json
+    $info = $identity | ConvertFrom-Json
+    if ($info.public_key_hex -notmatch '^[0-9a-f]{64}$' -or $info.cpu_cores -lt 1 -or $info.ram_gb -le 0) {
+        throw 'The worker did not report a valid public identity and CPU capacity.'
+    }
+    if ($SmokeTest) { return }
     Set-Clipboard -Value $identity
     Write-Host 'Public identity copied. Paste it into Share Compute, then enroll the machine.'
     Start-Process $PlatformUrl
@@ -89,6 +96,18 @@ function Initialize-Provider {
 
 if ($env:PROCESSOR_ARCHITECTURE -ne 'AMD64' -or ($env:PROCESSOR_ARCHITEW6432 -and $env:PROCESSOR_ARCHITEW6432 -ne 'AMD64')) {
     throw 'This preview requires Windows on a 64-bit Intel or AMD computer.'
+}
+if ($SmokeTest) {
+    if (Test-Distro) { throw 'Use a clean test host for the WSL runtime smoke test.' }
+    try {
+        Initialize-Provider
+        Invoke-Guest smoke
+    } finally {
+        if ((Test-Path (Join-Path $State 'managed-distro')) -and (Test-Distro)) {
+            Invoke-Wsl --terminate $Distro
+        }
+    }
+    return
 }
 while ($true) {
     Write-Host "`nNODEVA Provider`n1. Set up and copy public identity`n2. Start sharing`n3. Check status`n4. Stop sharing`n5. Exit"

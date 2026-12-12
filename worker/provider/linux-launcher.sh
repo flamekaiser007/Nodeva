@@ -12,11 +12,11 @@ install_runtime_tools() {
     echo 'Automatic virtualization setup is available on Ubuntu and Debian. This distribution needs QEMU and OpenSSH client tools.' >&2
     return 1
   fi
-  echo 'NODEVA needs QEMU and OpenSSH client tools to run and manage its private VM.'
+  echo 'NODEVA needs QEMU and OpenSSH client tools to run and manage its private VM.' >&2
   read -r -p 'Install these system packages with sudo? [y/N] ' response
   [[ "$response" == [yY] ]] || return 1
-  sudo apt-get update
-  sudo apt-get install -y qemu-system-x86 qemu-utils ovmf openssh-client
+  sudo apt-get update >&2 &&
+    sudo apt-get install -y qemu-system-x86 qemu-utils ovmf openssh-client >&2
 }
 prepare() {
   install_runtime_tools || return

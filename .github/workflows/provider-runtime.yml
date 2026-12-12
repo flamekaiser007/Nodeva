@@ -1,0 +1,81 @@
+name: Provider runtime
+on:
+  push:
+    branches: [codex/public-deployment]
+    paths:
+      - 'worker/provider/**'
+      - 'worker/macos/**'
+      - '.github/workflows/provider-runtime.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  linux:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Build and exercise the Linux preview
+        shell: bash
+        run: |
+          set -euo pipefail
+          bash worker/provider/build-linux.sh
+          tar -xzf worker/provider/dist/NODEVA-Provider-Linux-x86_64.tar.gz -C "$RUNNER_TEMP"
+          export NODEVA_PROVIDER_STATE_DIR="$RUNNER_TEMP/nodeva-vm"
+          app="$RUNNER_TEMP/NODEVA-Provider/NODEVA-Provider"
+          trap '"$app" stop' EXIT
+          "$app" prepare <<< y > "$RUNNER_TEMP/identity.json"
+          python -c 'import json,sys; x=json.load(open(sys.argv[1])); assert len(x["public_key_hex"]) == 64 and x["cpu_cores"] > 0 and x["ram_gb"] > 0' "$RUNNER_TEMP/identity.json"
+          "$app" smoke
+          "$app" stop
+          "$app" status | grep -Fx 'Runtime stopped.'
+
+  intel-mac:
+    runs-on: macos-15-intel
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Build and exercise the Intel Mac preview
+        shell: bash
+        run: |
+          set -euo pipefail
+          bash worker/macos/build.sh
+          ditto -x -k worker/macos/dist/NODEVA-Provider-macOS-x86_64.zip "$RUNNER_TEMP"
+          app="$RUNNER_TEMP/NODEVA Provider.app"
+          codesign --verify --deep --strict "$app"
+          export NODEVA_PROVIDER_STATE_DIR="$RUNNER_TEMP/nodeva-vm"
+          runtime="$app/Contents/Resources/runtime.sh"
+          trap 'bash "$runtime" stop' EXIT
+          bash "$runtime" prepare > "$RUNNER_TEMP/identity.json"
+          python -c 'import json,sys; x=json.load(open(sys.argv[1])); assert len(x["public_key_hex"]) == 64 and x["cpu_cores"] > 0 and x["ram_gb"] > 0' "$RUNNER_TEMP/identity.json"
+          bash "$runtime" smoke
+          bash "$runtime" stop
+          bash "$runtime" status | grep -Fx 'Runtime stopped.'
+
+  windows:
+    runs-on: windows-2025
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Build the Windows preview
+        shell: bash
+        env:
+          PYTHON: python
+        run: bash worker/provider/build-windows.sh
+      - name: Exercise the Windows preview on WSL 2
+        shell: powershell
+        run: |
+          Expand-Archive worker/provider/dist/NODEVA-Provider-Windows-x64.zip -DestinationPath $env:RUNNER_TEMP
+          $launcher = Join-Path $env:RUNNER_TEMP 'NODEVA-Provider\Provider.ps1'
+          & $launcher -SmokeTest
