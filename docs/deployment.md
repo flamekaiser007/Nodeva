@@ -110,6 +110,14 @@ approved `repository@sha256:...` references. The API then rejects mutable tags.
 
 ## For providers: running a worker against the deployed backend
 
+On Apple Silicon Macs running macOS 14 or newer, the [NODEVA Provider preview](../worker/macos/README.md)
+sets up CPU sharing with its own Linux VM. Open the app, select **Set up and
+copy public identity**, and paste the identity into **Share Compute**. After
+enrolling, open **Worker identity and controls** on the machine’s card for its
+Node ID and hourly price in paise. Enter those in the app and select **Start sharing**.
+
+### Manual worker setup
+
 The worker is a pip package, so a provider needs neither this repository
 nor a checkout of it:
 

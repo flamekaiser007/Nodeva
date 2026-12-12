@@ -73,7 +73,7 @@ export default function AboutPage() {
           </div>
           <div>
             <dt className="font-semibold">On a machine you share</dt>
-            <dd className="mt-1 text-[#466056]">Check the worker connection and rentable capacity, and run a small container job to verify that Docker is ready.</dd>
+            <dd className="mt-1 text-[#466056]">Check the worker connection and rentable capacity, and run a small container job to verify that the runtime is ready.</dd>
           </div>
         </dl>
       </section>

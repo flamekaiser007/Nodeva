@@ -53,7 +53,7 @@ test('submitting without filling in the numeric fields is blocked, not silently 
   render(<ProviderDashboard />)
   fireEvent.click(await screen.findByRole('button', { name: /enroll a node/i }))
 
-  fireEvent.change(screen.getByPlaceholderText("paste the command's output here"), {
+  fireEvent.change(screen.getByRole('textbox', { name: 'Public identity' }), {
     target: { value: 'a'.repeat(64) },
   })
   fireEvent.click(screen.getByRole('button', { name: /enroll this machine/i }))
@@ -70,7 +70,7 @@ test('a fully filled-in form submits the exact typed values, correctly converted
   render(<ProviderDashboard />)
   fireEvent.click(await screen.findByRole('button', { name: /enroll a node/i }))
 
-  fireEvent.change(screen.getByPlaceholderText("paste the command's output here"), { target: { value: 'b'.repeat(64) } })
+  fireEvent.change(screen.getByRole('textbox', { name: 'Public identity' }), { target: { value: 'b'.repeat(64) } })
   fireEvent.change(screen.getByLabelText(/GPU model/), { target: { value: 'RTX 3080' } })
   fireEvent.change(screen.getByLabelText(/VRAM/), { target: { value: '10' } })
   fireEvent.change(screen.getByLabelText('CPU cores'), { target: { value: '8' } })
@@ -104,7 +104,7 @@ test('enrolling a node also sets its availability window with the SAME node_id e
   render(<ProviderDashboard />)
   fireEvent.click(await screen.findByRole('button', { name: /enroll a node/i }))
 
-  fireEvent.change(screen.getByPlaceholderText("paste the command's output here"), { target: { value: 'f'.repeat(64) } })
+  fireEvent.change(screen.getByRole('textbox', { name: 'Public identity' }), { target: { value: 'f'.repeat(64) } })
   fireEvent.change(screen.getByLabelText(/GPU model/), { target: { value: 'RTX 3080' } })
   fireEvent.change(screen.getByLabelText(/VRAM/), { target: { value: '10' } })
   fireEvent.change(screen.getByLabelText('CPU cores'), { target: { value: '8' } })
@@ -139,7 +139,7 @@ test('enrollment succeeds even if setting availability afterward fails -- the no
   render(<ProviderDashboard />)
   fireEvent.click(await screen.findByRole('button', { name: /enroll a node/i }))
 
-  fireEvent.change(screen.getByPlaceholderText("paste the command's output here"), { target: { value: 'g'.repeat(64) } })
+  fireEvent.change(screen.getByRole('textbox', { name: 'Public identity' }), { target: { value: 'g'.repeat(64) } })
   fireEvent.change(screen.getByLabelText(/GPU model/), { target: { value: 'RTX 3080' } })
   fireEvent.change(screen.getByLabelText(/VRAM/), { target: { value: '10' } })
   fireEvent.change(screen.getByLabelText('CPU cores'), { target: { value: '8' } })
@@ -173,11 +173,11 @@ test('pasting the JSON blob from the CLI snippet auto-fills the detected fields'
     cpu_cores: 16,
     ram_gb: 32,
   })
-  fireEvent.change(screen.getByPlaceholderText("paste the command's output here"), { target: { value: blob } })
+  fireEvent.change(screen.getByRole('textbox', { name: 'Public identity' }), { target: { value: blob } })
 
   // The field itself collapses down to just the extracted public key --
   // that's what actually gets submitted, not the raw JSON text.
-  expect(screen.getByPlaceholderText("paste the command's output here")).toHaveValue('c'.repeat(64))
+  expect(screen.getByRole('textbox', { name: 'Public identity' })).toHaveValue('c'.repeat(64))
   expect(screen.getByLabelText(/GPU model/)).toHaveValue('NVIDIA GeForce RTX 4090')
   expect(screen.getByLabelText(/VRAM/)).toHaveValue(24)
   expect(screen.getByLabelText('CPU cores')).toHaveValue(16)
@@ -195,7 +195,7 @@ test('pasting a JSON blob for a CPU-only node (null GPU fields) clears and disab
     gpu_model: null, gpu_vram_gb: null, // NoGpu, per hardware.py's honest-unknown posture
     cpu_cores: 8, ram_gb: 16,
   })
-  fireEvent.change(screen.getByPlaceholderText("paste the command's output here"), { target: { value: blob } })
+  fireEvent.change(screen.getByRole('textbox', { name: 'Public identity' }), { target: { value: blob } })
 
   expect(screen.getByLabelText(/GPU model/)).toBeDisabled()
   expect(screen.getByLabelText(/GPU model/)).toHaveValue('') // still empty -- nothing to auto-fill, not a fabricated value
@@ -209,9 +209,9 @@ test('pasting a bare hex string (not JSON) still works exactly as before', async
   render(<ProviderDashboard />)
   fireEvent.click(await screen.findByRole('button', { name: /enroll a node/i }))
 
-  fireEvent.change(screen.getByPlaceholderText("paste the command's output here"), { target: { value: 'e'.repeat(64) } })
+  fireEvent.change(screen.getByRole('textbox', { name: 'Public identity' }), { target: { value: 'e'.repeat(64) } })
 
-  expect(screen.getByPlaceholderText("paste the command's output here")).toHaveValue('e'.repeat(64))
+  expect(screen.getByRole('textbox', { name: 'Public identity' })).toHaveValue('e'.repeat(64))
   expect(screen.getByLabelText(/GPU model/)).toHaveValue('') // nothing to auto-fill from a bare string
   expect(screen.queryByText(/detected from your machine/i)).not.toBeInTheDocument()
 })
@@ -293,7 +293,7 @@ test('pasting a blob with gpu_model: null shows a clear explanation, not a silen
     public_key_hex: 'f'.repeat(64),
     gpu_model: null, gpu_vram_gb: null, cpu_cores: 8, ram_gb: 8,
   })
-  fireEvent.change(screen.getByPlaceholderText("paste the command's output here"), { target: { value: blob } })
+  fireEvent.change(screen.getByRole('textbox', { name: 'Public identity' }), { target: { value: blob } })
 
   expect(screen.getByText(/no supported gpu runtime was detected/i)).toBeInTheDocument()
 })
@@ -314,7 +314,7 @@ test('a bare hex paste (no JSON) does not show the no-GPU warning -- nothing was
   render(<ProviderDashboard />)
   fireEvent.click(await screen.findByRole('button', { name: /enroll a node/i }))
 
-  fireEvent.change(screen.getByPlaceholderText("paste the command's output here"), { target: { value: 'a'.repeat(64) } })
+  fireEvent.change(screen.getByRole('textbox', { name: 'Public identity' }), { target: { value: 'a'.repeat(64) } })
 
   expect(screen.queryByText(/no supported gpu runtime was detected/i)).not.toBeInTheDocument()
 })

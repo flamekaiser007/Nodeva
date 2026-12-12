@@ -385,15 +385,18 @@ function NodeCard({ node, onRetired, onSchedule }) {
       <details className="mt-3 text-xs text-neutral-600">
         <summary className="cursor-pointer text-sm font-medium text-neutral-800">Worker identity and controls</summary>
         <div className="mt-2 space-y-1">
-          <p>Machine ID <code>{node.node_id}</code></p>
+          <p className="break-all">Node ID <code>{node.node_id}</code></p>
+          <p>Hourly price for the app <strong>{node.price_paise_hr} paise/hour</strong></p>
           <p className="break-all">Enrolled public key <code>{node.public_key_hex}</code></p>
-          <p>Use the same <code>--identity-path</code> you used when enrolling.</p>
-          <p>After active jobs finish, press Ctrl+C in the worker terminal to go offline.</p>
+          <p>After active jobs finish, choose <strong>Stop sharing</strong> in NODEVA Provider. Closing the app window leaves the worker running.</p>
+          <p>For a manual worker, use the same <code>--identity-path</code> you used to enroll. Press Ctrl+C in its terminal to go offline.</p>
         </div>
       </details>
       {!node.online && (
         <div className="mt-3 rounded-lg border border-neutral-200 bg-white p-3 text-xs text-neutral-600">
           <p className="mb-2 font-medium text-neutral-800">Reconnect worker</p>
+          <p className="mb-2">In NODEVA Provider, enter this machine’s Node ID and <strong>{node.price_paise_hr} paise/hour</strong>, then click <strong>Start sharing</strong>.</p>
+          <p className="mb-1 font-medium">Manual worker command</p>
           <PlatformSnippet isWindows={isWindows} setIsWindows={setIsWindows}
             unix={`nodeva-worker \\
   --node-id ${node.node_id} \\
@@ -412,7 +415,7 @@ function machineStatus(node) {
   const warning = 'bg-amber-100 text-amber-900'
   if (!node.online) return { label: 'Worker offline', tone: neutral }
   if (node.heartbeat?.docker_reachable === false) {
-    return { label: 'Docker unreachable', tone: warning, action: 'Start Docker on this machine.' }
+    return { label: 'Docker unreachable', tone: warning, action: 'In NODEVA Provider, check the runtime setup. For a manual worker, check that Docker is running.' }
   }
   if (!node.heartbeat) return { label: 'Checking worker', tone: neutral, action: 'Waiting for the first heartbeat.' }
   if (!node.rentable?.cpu_cores || !node.rentable?.ram_mb) {
@@ -739,9 +742,19 @@ function EnrollNodeForm({ onEnrolled }) {
 
   return (
     <form onSubmit={submit} className="grid gap-3 rounded-lg border border-neutral-200 bg-white p-4">
-      <p className="text-xs text-neutral-500">
-        On the machine you're sharing, install the worker ONCE (needs Python
-        3.11+, and Docker to actually run jobs). No need to clone anything:
+      <section aria-labelledby="provider-mac-setup" className="rounded-xl border border-[#dbe5df] bg-[#f3f8f4] p-4 text-sm text-[#284b3c]">
+        <h3 id="provider-mac-setup" className="font-semibold text-[#153c32]">Apple Silicon Mac</h3>
+        <p className="mt-1">The NODEVA Provider preview supports CPU sharing on macOS 14 or newer. The app sets up Python and Docker Engine in its own Linux VM.</p>
+        <ol className="mt-2 list-decimal space-y-1 pl-5">
+          <li>Open the app on the Mac you’re sharing and click <strong>Set up and copy public identity</strong>.</li>
+          <li>Paste the copied identity below, set the hourly price and availability, and enroll the machine.</li>
+          <li>Open <strong>Worker identity and controls</strong> on the machine’s card. Enter its Node ID and price in paise per hour in the app, then click <strong>Start sharing</strong>.</li>
+        </ol>
+        <a href="https://github.com/flamekaiser007/Nodeva/blob/codex/public-deployment/worker/macos/README.md"
+          className="mt-2 inline-block font-semibold text-[#245943] underline underline-offset-2">Read the Mac preview setup guide</a>
+      </section>
+      <p className="text-xs text-neutral-600">
+        <strong>Manual worker setup.</strong> On the machine you’re sharing, install Python 3.11+ and Docker, then install the worker:
       </p>
       {/* Installs straight from the repository rather than `pip install
           nodeva-worker`, because that name is not on PyPI yet -- printing the
@@ -762,22 +775,24 @@ function EnrollNodeForm({ onEnrolled }) {
         unix={`nodeva-identity`}
         windows={`nodeva-identity`}
       />
-      <input required placeholder="paste the command's output here" value={pubKey}
-        onChange={(e) => handlePaste(e.target.value)}
-        className="rounded border border-neutral-300 px-2 py-1 font-mono text-sm" />
+      <label className="grid gap-1 text-sm font-medium">Public identity
+        <input required placeholder="Paste the public identity JSON" value={pubKey}
+          onChange={(e) => handlePaste(e.target.value)}
+          className="rounded border border-neutral-300 px-2 py-1 font-mono text-sm font-normal" />
+      </label>
       {detected?.length > 0 && (
         <p className="text-xs text-emerald-700">
           ✓ Detected from your machine: {detected.join(', ')}. Double-check
           below before enrolling.
         </p>
       )}
-      {detected && (ram === '0' || cores === '0') && <p role="alert" className="text-xs text-amber-700">Start Docker and run nodeva-identity again to measure the CPU and RAM available for jobs.</p>}
+      {detected && (ram === '0' || cores === '0') && <p role="alert" className="text-xs text-amber-700">Copy the identity again once the runtime is ready. For manual setup, start Docker and rerun nodeva-identity.</p>}
       {noGpuDetected && (
         <p className="text-xs text-amber-700">
           No supported GPU runtime was detected. You can still list this
           machine as CPU-only. GPU sharing requires a Linux host
           with a supported NVIDIA, AMD ROCm, or discrete Intel GPU runtime;
-          Apple Silicon GPU passthrough is not available through Docker.
+          the NODEVA Provider app on Apple Silicon offers CPU sharing.
         </p>
       )}
       <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">

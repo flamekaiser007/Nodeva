@@ -1,0 +1,38 @@
+minimumLimaVersion: 2.3.1
+vmType: vz
+plain: true
+base:
+  - template:_images/ubuntu-24.04
+cpus: 2
+memory: 3GiB
+disk: 16GiB
+mounts: []
+ssh:
+  loadDotSSHPubKeys: false
+  forwardAgent: false
+networkOpts:
+  hostLoopback: false
+containerd:
+  user: false
+  system: false
+portForwards:
+  - guestIP: 0.0.0.0
+    guestIPMustBeZero: false
+    proto: any
+    ignore: true
+provision:
+  - mode: system
+    script: |
+      #!/bin/bash
+      set -euo pipefail
+      export DEBIAN_FRONTEND=noninteractive
+      apt-get update -qq
+      apt-get install -y -qq docker.io python3-venv
+      systemctl enable --now docker
+      docker info >/dev/null
+probes:
+  - mode: readiness
+    script: |
+      #!/bin/bash
+      sudo docker info >/dev/null 2>&1
+    hint: Check the guest's cloud-init output if Docker installation failed.
