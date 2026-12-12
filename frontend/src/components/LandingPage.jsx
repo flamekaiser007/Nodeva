@@ -15,8 +15,15 @@ const workloads = [
 
 export default function LandingPage({ signedIn, sessionLoading, onAuth, onSignOut }) {
   const [help, setHelp] = useState(null)
+  const [menuOpen, setMenuOpen] = useState(false)
   const dialog = useRef(null)
   const accountDialog = useRef(null)
+  const menuButton = useRef(null)
+
+  function closeMenu() {
+    setMenuOpen(false)
+    if (menuButton.current?.getClientRects().length) menuButton.current.focus()
+  }
 
   function openHelp(topic) {
     setHelp(topic)
@@ -33,21 +40,31 @@ export default function LandingPage({ signedIn, sessionLoading, onAuth, onSignOu
   return (
     <div className="landing-page min-h-screen bg-[#f5f7f3] text-[#122a23]">
       <a href="#main-content" className="sr-only focus:not-sr-only focus:absolute focus:m-2 focus:rounded focus:bg-white focus:p-2">Skip to content</a>
-      <header className="border-b border-[#dce6de] bg-[#f5f7f3]">
-        <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-3 px-4 py-4 sm:px-8">
+      <header className="border-b border-[#dce6de] bg-[#f5f7f3]" onKeyDown={(event) => {
+        if (event.key === 'Escape' && menuOpen) closeMenu()
+      }}>
+        <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-2 px-3 py-3 sm:gap-3 sm:px-8 sm:py-4">
           <Brand />
-          <nav aria-label="Homepage" className="mobile-public-nav order-last flex w-full flex-wrap gap-x-5 gap-y-2 text-sm font-medium text-[#466056] xl:order-none xl:w-auto">
-            <PageLink className="hover:text-[#103c30]" href="/about">About</PageLink>
-            <a className="hover:text-[#103c30]" href="#workloads">Workloads</a>
-            <button type="button" aria-haspopup="dialog" onClick={() => openHelp('how-it-works')} className="hover:text-[#103c30]">How it works</button>
-            <PageLink className="hover:text-[#103c30]" href="/discover?view=share">For providers</PageLink>
-            <button type="button" aria-haspopup="dialog" onClick={() => openHelp('faq')} className="hover:text-[#103c30]">FAQ</button>
-          </nav>
-          <div className="flex flex-wrap items-center gap-2 sm:gap-3">
+          <div className="ml-auto flex items-center gap-1 sm:gap-3 xl:order-last xl:ml-0">
             <button type="button" aria-haspopup="dialog" disabled={sessionLoading} onClick={openAccount}
               className="min-h-11 rounded-lg px-2 py-2 text-sm font-semibold text-[#123b32] hover:bg-emerald-50 sm:min-h-0 sm:px-3">{accountLabel}</button>
-            <PageLink href="/discover" className="inline-flex min-h-11 items-center rounded-lg bg-[#153c32] px-2.5 py-2 text-sm font-semibold text-white hover:bg-[#225849] sm:min-h-0 sm:px-4"><span className="hidden sm:inline">Open marketplace</span><span className="sm:hidden">Marketplace</span></PageLink>
+            <PageLink href="/discover" className="hidden min-h-11 items-center rounded-lg bg-[#153c32] px-2.5 py-2 text-sm font-semibold text-white hover:bg-[#225849] min-[360px]:inline-flex sm:min-h-0 sm:px-4"><span className="hidden sm:inline">Open marketplace</span><span className="sm:hidden">Marketplace</span></PageLink>
+            <button ref={menuButton} type="button" aria-label="Navigation menu" aria-expanded={menuOpen} aria-controls="homepage-navigation"
+              onClick={() => setMenuOpen((open) => !open)} className="flex size-11 shrink-0 flex-col items-center justify-center gap-1 rounded-lg border border-[#cedfd4] text-[#153c32] hover:bg-emerald-50 sm:hidden">
+              <span aria-hidden="true" className="h-0.5 w-5 rounded-full bg-current" />
+              <span aria-hidden="true" className="h-0.5 w-5 rounded-full bg-current" />
+              <span aria-hidden="true" className="h-0.5 w-5 rounded-full bg-current" />
+            </button>
           </div>
+          <nav id="homepage-navigation" aria-label="Homepage" onClickCapture={(event) => {
+            if (menuOpen && event.target.closest('a, button')) closeMenu()
+          }} className={`landing-navigation w-full text-sm font-medium text-[#466056] sm:flex sm:flex-wrap sm:gap-x-5 sm:gap-y-2 xl:w-auto ${menuOpen ? 'grid' : 'hidden'}`}>
+            <PageLink href="/about">About</PageLink>
+            <a href="#workloads">Workloads</a>
+            <button type="button" aria-haspopup="dialog" onClick={() => openHelp('how-it-works')}>How it works</button>
+            <PageLink href="/discover?view=share">For providers</PageLink>
+            <button type="button" aria-haspopup="dialog" onClick={() => openHelp('faq')}>FAQ</button>
+          </nav>
         </div>
       </header>
 

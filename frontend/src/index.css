@@ -158,7 +158,25 @@ html:has(.public-dialog[open]) {
   overflow: hidden;
 }
 
+.landing-navigation > :is(a, button):hover { color: #103c30; }
+
 @media (max-width: 39.999rem) {
+  .landing-navigation {
+    border-top: 1px solid #dce6de;
+    padding-top: 0.25rem;
+  }
+
+  .landing-navigation > :is(a, button) {
+    display: flex;
+    align-items: center;
+    min-height: 44px;
+    padding-inline: 0.75rem;
+    border-radius: 0.5rem;
+    text-align: left;
+  }
+
+  .landing-navigation > :is(a, button):hover { background: #e8f2e9; }
+
   .mobile-public-nav {
     justify-content: space-between;
     gap: 0 0.5rem;
