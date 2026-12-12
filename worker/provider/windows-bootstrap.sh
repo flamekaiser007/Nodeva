@@ -2,6 +2,20 @@
 set -euo pipefail
 export DEBIAN_FRONTEND=noninteractive
 
+check_isolation() {
+  [[ "$(cat /proc/1/comm)" == systemd ]] || { echo 'The NODEVA WSL distribution must use systemd.' >&2; return 1; }
+  if findmnt -rn -t drvfs >/dev/null || findmnt -rn -t 9p -o OPTIONS | grep -q 'aname=drvfs'; then
+    echo 'Windows filesystem mounts must be disabled before sharing.' >&2
+    return 1
+  fi
+  # WSL 2 can register a binfmt handler across the VM. This distribution
+  # must have no session interop channel to the Windows host.
+  if ! grep -A2 -Fx '[interop]' /etc/wsl.conf | grep -Fxq 'enabled=false' || [[ -n "${WSL_INTEROP:-}" ]]; then
+    echo 'Windows executable interoperability must be disabled before sharing.' >&2
+    return 1
+  fi
+}
+
 case "$1" in
   configure)
     cat > /etc/wsl.conf <<'CONF'
@@ -15,12 +29,9 @@ enabled=false
 appendWindowsPath=false
 CONF
     ;;
+  check) check_isolation ;;
   provision)
-    [[ "$(cat /proc/1/comm)" == systemd ]] || { echo 'The NODEVA WSL distribution must use systemd.' >&2; exit 1; }
-    if findmnt -rn -t drvfs >/dev/null || findmnt -rn -t 9p -o OPTIONS | grep -q 'aname=drvfs'; then
-      echo 'Windows filesystem mounts must be disabled before sharing.' >&2
-      exit 1
-    fi
+    check_isolation
     apt-get update -qq
     apt-get install -y -qq docker.io python3-venv sudo ca-certificates
     systemctl enable --now docker

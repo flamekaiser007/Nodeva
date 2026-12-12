@@ -17,7 +17,7 @@ function Test-Distro {
 }
 
 function Assert-Isolation {
-    Invoke-Wsl --distribution $Distro --user root --cd / --exec /bin/bash -c 'if findmnt -rn -t drvfs >/dev/null || findmnt -rn -t 9p -o OPTIONS | grep -q aname=drvfs; then exit 1; fi; test ! -e /proc/sys/fs/binfmt_misc/WSLInterop'
+    Invoke-Wsl --distribution $Distro --user root --cd / --exec /bin/bash /usr/local/lib/nodeva/bootstrap.sh check
 }
 
 function Invoke-Guest {
