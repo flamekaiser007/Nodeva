@@ -13,7 +13,7 @@ const workloads = [
   { title: 'CPU workloads', type: 'Python and more', icon: '›_', description: 'Run scripts, batch processing, and builds on CPU capacity.' },
 ]
 
-export default function LandingPage({ signedIn, onAuth, onSignOut }) {
+export default function LandingPage({ signedIn, sessionLoading, onAuth, onSignOut }) {
   const [help, setHelp] = useState(null)
   const dialog = useRef(null)
   const accountDialog = useRef(null)
@@ -28,7 +28,7 @@ export default function LandingPage({ signedIn, onAuth, onSignOut }) {
     else openSignIn(accountDialog.current)
   }
 
-  const accountLabel = signedIn ? 'Sign out' : 'Sign in'
+  const accountLabel = sessionLoading ? 'Connecting…' : signedIn ? 'Sign out' : 'Sign in'
 
   return (
     <div className="landing-page min-h-screen bg-[#f5f7f3] text-[#122a23]">
@@ -44,7 +44,7 @@ export default function LandingPage({ signedIn, onAuth, onSignOut }) {
             <button type="button" aria-haspopup="dialog" onClick={() => openHelp('faq')} className="hover:text-[#103c30]">FAQ</button>
           </nav>
           <div className="flex flex-wrap items-center gap-2 sm:gap-3">
-            <button type="button" aria-haspopup="dialog" onClick={openAccount}
+            <button type="button" aria-haspopup="dialog" disabled={sessionLoading} onClick={openAccount}
               className="rounded-lg px-3 py-2 text-sm font-semibold text-[#123b32] hover:bg-emerald-50">{accountLabel}</button>
             <PageLink href="/discover" className="rounded-lg bg-[#153c32] px-3 py-2 text-sm font-semibold text-white hover:bg-[#225849] sm:px-4">Open marketplace</PageLink>
           </div>
@@ -109,7 +109,7 @@ export default function LandingPage({ signedIn, onAuth, onSignOut }) {
       </main>
 
       <PublicFooter onOpenHelp={openHelp} accountAction={
-        <button type="button" aria-haspopup="dialog" onClick={openAccount} className="text-left hover:underline">{accountLabel}</button>
+        <button type="button" aria-haspopup="dialog" disabled={sessionLoading} onClick={openAccount} className="text-left hover:underline">{accountLabel}</button>
       } />
 
       {signedIn ? <SignOutDialog dialogRef={accountDialog} onSignOut={onSignOut} /> : (

@@ -52,6 +52,18 @@ test('home introduces NODEVA and Start now links to the marketplace', async () =
   expect(api.session).toHaveBeenCalledTimes(1)
 })
 
+test('the homepage and About render while the backend session is still loading', () => {
+  api.session.mockReturnValue(new Promise(() => {}))
+  window.history.replaceState(null, '', '/')
+  render(<App />)
+
+  expect(screen.getByRole('link', { name: 'Start now' })).toBeInTheDocument()
+  expect(screen.getAllByRole('button', { name: 'Connecting…' })[0]).toBeDisabled()
+  const nav = within(screen.getByRole('navigation', { name: 'Homepage' }))
+  fireEvent.click(nav.getByRole('link', { name: 'About' }))
+  expect(screen.getByRole('heading', { name: 'About NODEVA', level: 1 })).toBeInTheDocument()
+})
+
 test('public page links keep one document and respond to browser history', async () => {
   window.history.replaceState(null, '', '/')
   render(<App />)

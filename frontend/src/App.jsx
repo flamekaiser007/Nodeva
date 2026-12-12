@@ -115,20 +115,25 @@ export default function App() {
 
   useEffect(() => {
     try { localStorage.removeItem('nodeva_session') } catch { /* browser storage unavailable */ }
-    let active = true
-    api.session().then(
-      (result) => { if (active) setSession(result?.user ?? null) },
-      () => { if (active) setSession(null) },
+    const controller = new AbortController()
+    api.session({ signal: controller.signal }).then(
+      (result) => { if (!controller.signal.aborted) setSession(result?.user ?? null) },
+      () => { if (!controller.signal.aborted) setSession(null) },
     )
-    return () => { active = false }
+    return () => controller.abort()
   }, [])
 
-  if (session === undefined && !['/about', '/faq', '/how-it-works', '/reset-password'].includes(pathname)) {
-    return <p role="status" className="p-6 text-sm text-[#466056]">Loading NODEVA…</p>
+  if (session === undefined && !['/', '/about', '/faq', '/how-it-works', '/reset-password'].includes(pathname)) {
+    return <PageNavigation.Provider value={navigate}>
+      <main className="mx-auto max-w-7xl px-4 py-6 sm:px-8">
+        <Brand />
+        <p role="status" className="mt-4 text-sm text-[#466056]">Connecting to NODEVA. The server may take a moment to start.</p>
+      </main>
+    </PageNavigation.Provider>
   }
   const shareRequested = new URLSearchParams(search).get('view') === 'share'
   let page
-  if (pathname === '/') page = <LandingPage signedIn={Boolean(session)} onAuth={signIn} onSignOut={signOut} />
+  if (pathname === '/') page = <LandingPage signedIn={Boolean(session)} sessionLoading={session === undefined} onAuth={signIn} onSignOut={signOut} />
   else if (pathname === '/about') page = <AboutPage />
   else if (pathname === '/faq') page = <FaqPage />
   else if (pathname === '/how-it-works') page = <HowItWorksPage />

@@ -17,7 +17,8 @@ const BASE = import.meta.env.VITE_API_URL === '/'
  * -- the page already knows the answer.
  */
 export function workerWsUrl() {
-  return `${BASE.replace(/^http/, 'ws')}/worker`
+  const workerOrigin = import.meta.env.VITE_WORKER_ORIGIN || BASE
+  return `${workerOrigin.replace(/^http/, 'ws')}/worker`
 }
 
 class ApiError extends Error {
@@ -47,7 +48,21 @@ export const api = {
   login: (email, password) =>
     request('/auth/login', { method: 'POST', headers: { 'x-nodeva-session': 'cookie' }, body: JSON.stringify({ email, password }) }),
 
-  session: () => request('/auth/session'),
+  async session({ signal } = {}) {
+    // The static frontend can load while Render is still starting the API.
+    const deadline = Date.now() + 70_000
+    while (!signal?.aborted) {
+      try {
+        const session = await request('/auth/session', { signal })
+        if (session) return session
+      } catch (error) {
+        if (!(error instanceof TypeError || (error instanceof ApiError && [502, 503, 504].includes(error.status)))) throw error
+        if (Date.now() >= deadline) throw error
+      }
+      if (Date.now() >= deadline) throw new Error('NODEVA is taking longer than expected to start.')
+      await new Promise((resolve) => setTimeout(resolve, 2_000))
+    }
+  },
 
   logout: () => request('/auth/logout', { method: 'POST' }),
 

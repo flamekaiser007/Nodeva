@@ -40,6 +40,28 @@ credentials, and LAN certificate keys stay on the development machine.
   `SMTP_PORT`, `SMTP_USER`, and `SMTP_PASS` are configured. With SMTP disabled,
   reset requests return HTTP 503 before creating a token.
 
+### Free static frontend for immediate first visits
+
+Share `https://nodeva-frontend.onrender.com` as the public app URL. The static
+site serves `frontend/dist` and the Nodeva-2 web service hosts the API and
+worker WebSocket. Both use free hosting. The original web service URL can
+still show Render's wake-up screen after inactivity.
+
+Build the static site with `npm --prefix frontend ci && npm --prefix frontend run build`.
+Set `VITE_API_URL=/api` and `VITE_WORKER_ORIGIN=https://nodeva-2.onrender.com`.
+In the static site's Redirects/Rewrites settings, add these rewrites in order:
+
+| Source | Destination |
+| --- | --- |
+| `/api/*` | `https://nodeva-2.onrender.com/*` |
+| `/*` | `/index.html` |
+
+On Nodeva-2, set `FRONTEND_URL=https://nodeva-frontend.onrender.com` and
+`CORS_ALLOWED_ORIGINS=https://nodeva-frontend.onrender.com,https://nodeva-2.onrender.com`.
+The rewrite gives the browser a same-origin API URL for its session cookie.
+Visitors may need to sign in again on the new hostname. Provider workers
+continue to use `wss://nodeva-2.onrender.com/worker`.
+
 ### FAQ email on Render Free
 
 Set these variables on the Render web service and redeploy:
