@@ -423,9 +423,10 @@ test('app setup appears first and manual commands are collapsed by default', asy
     'NODEVA-Provider-Windows-x64.zip',
     'NODEVA-Provider-Linux-x86_64.tar.gz',
   ])
-  expect(screen.getByRole('button', { name: 'Mac · Apple chip' })).toBeDisabled()
-  expect(screen.getByRole('button', { name: 'Mac · Intel chip' })).toBeDisabled()
-  expect(screen.getByText(/Mac downloads are paused while the Provider app awaits Apple notarization/)).toBeInTheDocument()
+  expect(screen.getByRole('heading', { name: 'Mac setup requirements' })).toBeVisible()
+  expect(screen.getByText('Python 3.11 or newer with pip')).toBeVisible()
+  expect(screen.getByText('Git')).toBeVisible()
+  expect(screen.getByText(/Docker Desktop for your Mac/)).toBeVisible()
   fireEvent.click(manualSetup)
   expect(manualSetup.closest('details')).toHaveAttribute('open')
 

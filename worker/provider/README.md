@@ -1,6 +1,6 @@
 # NODEVA Provider previews
 
-Download the packages from the [NODEVA Provider preview release](https://github.com/flamekaiser007/Nodeva/releases/tag/provider-preview-v0.1.1).
+Download the Windows and Linux packages from the [NODEVA Provider preview release](https://github.com/flamekaiser007/Nodeva/releases/tag/provider-preview-v0.1.1). For Mac, follow the manual setup below.
 
 Choose the package for the machine you want to share. The launcher provisions
 Python and Docker Engine inside its managed Linux environment. It does not use
@@ -9,12 +9,10 @@ the first setup and container image downloads.
 
 | Host | Package | Requirements |
 | --- | --- | --- |
-| macOS | Desktop download paused pending Apple notarization | macOS 14 or newer on Apple M-series or Intel |
 | Windows | `NODEVA-Provider-Windows-x64.zip` | Windows 11 on 64-bit Intel or AMD with virtualization enabled. The launcher can request administrator approval to enable WSL 2 and Windows may need a restart. |
 | Linux | `NODEVA-Provider-Linux-x86_64.tar.gz` | 64-bit Intel or AMD. The launcher can install QEMU and OpenSSH with approval on Ubuntu and Debian. Other distributions need equivalent virtualization tools. If `/dev/kvm` exists, your account needs permission to use it. |
 
-1. Extract the package. Open **NODEVA Provider.app** on macOS, run
-   **Start-NODEVA.cmd** on Windows, or run `./NODEVA-Provider` in a terminal
+1. Extract the package. Run **Start-NODEVA.cmd** on Windows or `./NODEVA-Provider` in a terminal
    from the extracted folder on Linux.
 2. Choose the runtime setup option. Copy the public identity into
    **Share Compute → Enroll a node** on the NODEVA website. Set an hourly
@@ -27,11 +25,33 @@ the first setup and container image downloads.
    environment. Wait for active jobs to finish first.
 
 These packages are CPU-only previews. Use container images matching the
-Linux guest architecture. macOS and Linux use a dedicated VM with host
+Linux guest architecture. The Linux preview uses a dedicated VM with host
 folders, SSH agent forwarding, and automatic port forwarding disabled.
 Windows uses a dedicated WSL 2 distribution with Windows drive automount
 and Windows executable interoperability disabled. WSL distributions
 share the WSL kernel and the Windows host controls WSL resource limits.
+
+## Manual setup for macOS
+
+On the Apple chip or Intel Mac you want to share, install Python 3.11 or newer
+with pip, Git, and a compatible Docker Desktop build for your macOS version
+and chip. Open Docker Desktop and wait for it to start. This setup shares CPU
+compute.
+
+In Terminal, create a virtual environment and install the worker:
+
+```sh
+python3 -m venv "$HOME/.nodeva-venv"
+source "$HOME/.nodeva-venv/bin/activate"
+python -m pip install 'nodeva-worker @ git+https://github.com/flamekaiser007/Nodeva.git#subdirectory=worker'
+nodeva-identity
+```
+
+Paste the public identity into **Share Compute → Enroll a node** and set your
+rate and availability. After enrolling, copy the **Manual worker command** from
+your machine’s card and run it in the same Terminal. On a new Terminal, activate
+the virtual environment before running the command. Keep Docker Desktop and the
+worker running while you share. Confirm connectivity in **My Machines**.
 
 ## Build preview archives
 

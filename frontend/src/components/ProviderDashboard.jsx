@@ -745,7 +745,7 @@ function EnrollNodeForm({ onEnrolled }) {
       <section aria-labelledby="provider-app-setup" className="rounded-xl border border-[#dbe5df] bg-[#f3f8f4] p-4 text-sm text-[#284b3c]">
         <h3 id="provider-app-setup" className="font-semibold text-[#153c32]">Use the NODEVA Provider app</h3>
         <p className="mt-1">Choose a CPU-sharing preview for your computer. The launcher sets up Python and the container engine inside its managed Linux environment.</p>
-        <div className="mt-3 grid grid-cols-2 gap-2 sm:grid-cols-4" aria-label="Provider preview downloads">
+        <div className="mt-3 grid grid-cols-2 gap-2" aria-label="Provider preview downloads">
           {[
             ['Windows x64', 'NODEVA-Provider-Windows-x64.zip'],
             ['Linux x64', 'NODEVA-Provider-Linux-x86_64.tar.gz'],
@@ -756,14 +756,7 @@ function EnrollNodeForm({ onEnrolled }) {
               <span aria-hidden="true">↓</span>{platform}
             </a>
           ))}
-          {['Mac · Apple chip', 'Mac · Intel chip'].map((platform) => (
-            <button key={platform} type="button" disabled aria-describedby="provider-mac-download-status"
-              className="flex min-h-11 items-center justify-center rounded-lg border border-[#dbe5df] bg-[#e9efeb] px-2 py-2 text-center text-xs font-semibold text-[#4c6359] sm:text-sm">
-              {platform}
-            </button>
-          ))}
         </div>
-        <p id="provider-mac-download-status" className="mt-2 text-xs">Mac downloads are paused while the Provider app awaits Apple notarization.</p>
         <p className="mt-2 text-xs">CPU jobs only. Windows may need administrator approval to enable WSL 2. Ubuntu and Debian may ask to install virtualization tools. See the setup guide for platform and signing requirements.</p>
         <ol className="mt-2 list-decimal space-y-1 pl-5">
           <li>Open the app or launcher on the computer you’re sharing. Choose the setup option and copy its public identity.</li>
@@ -773,13 +766,23 @@ function EnrollNodeForm({ onEnrolled }) {
         <a href="https://github.com/flamekaiser007/Nodeva/blob/codex/public-deployment/worker/provider/README.md"
           className="mt-2 inline-block font-semibold text-[#245943] underline underline-offset-2">Read the provider preview setup guide</a>
       </section>
+      <section aria-labelledby="provider-mac-setup" className="rounded-xl border border-[#dbe5df] bg-white p-4 text-sm text-[#284b3c]">
+        <h3 id="provider-mac-setup" className="font-semibold text-[#153c32]">Mac setup requirements</h3>
+        <p className="mt-1">Apple chip and Intel Macs use the manual worker for CPU sharing. Install these on the Mac you want to share:</p>
+        <ul className="mt-2 list-disc space-y-1 pl-5">
+          <li>Python 3.11 or newer with pip</li>
+          <li>Git</li>
+          <li>Docker Desktop for your Mac’s chip. Open it and wait for Docker to start.</li>
+        </ul>
+        <p className="mt-2 text-xs">Open the manual worker setup below, then use the macOS / Linux commands in Terminal.</p>
+      </section>
       <details className="rounded-xl border border-[#dbe5df] p-3 text-sm text-neutral-600">
         <summary className="cursor-pointer font-semibold text-[#153c32]">Manual worker setup for Windows, Linux, and macOS</summary>
         <div className="mt-3 space-y-3">
           <ul className="list-disc space-y-1 pl-5">
             <li><strong>Windows.</strong> Install Python 3.11+ and start Docker Desktop in Linux-container mode. Use the Windows commands below in PowerShell.</li>
             <li><strong>Linux.</strong> Install Python 3.11+ and start Docker Engine. Run the worker from an account that can access Docker.</li>
-            <li><strong>macOS.</strong> For manual CPU sharing, install Python 3.11+ and start Docker Desktop.</li>
+            <li><strong>macOS.</strong> Install Python 3.11+ with pip and Git, then start Docker Desktop. Run the macOS / Linux commands below in Terminal.</li>
           </ul>
           <p className="text-xs text-neutral-600">
             <strong>Manual worker commands.</strong> Install Git as well. Use a Python virtual environment if your OS manages system Python packages. Run the commands on the machine you’re sharing.
