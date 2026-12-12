@@ -15,6 +15,8 @@ import HelpDialog from './components/HelpDialog'
 import SignInDialog, { openSignIn } from './components/SignInDialog'
 import SignOutDialog from './components/SignOutDialog'
 import Brand, { BrandLogo } from './components/Brand'
+import PageLink from './components/PageLink'
+import { PageNavigation } from './pageNavigation'
 import { FaqPage, HowItWorksPage, PublicPage } from './components/PublicPages'
 
 function bookingConflictMessage(reason) {
@@ -33,25 +35,12 @@ function bookingConflictMessage(reason) {
   return messages[reason] ?? 'That machine is no longer available for this time.'
 }
 
-function signIn(_user, returnPath = '/discover') {
-  window.location.replace(returnPath)
-}
-
-async function signOut() {
-  try {
-    await api.logout()
-  } catch (error) {
-    if (!(error instanceof ApiError && error.status === 401)) throw new Error('Could not sign out. Please try again.')
-  }
-  window.location.replace('/')
-}
-
-function SignInPage({ returnPath, session }) {
+function SignInPage({ returnPath, session, onAuth }) {
   if (session) {
     return (
       <PublicPage title="Sign in" narrow>
         <p className="text-sm">You’re already signed in.</p>
-        <a href={returnPath} className="mt-4 inline-flex rounded-lg bg-[#153c32] px-4 py-2 text-sm font-semibold text-white">Continue to marketplace</a>
+        <PageLink href={returnPath} className="mt-4 inline-flex rounded-lg bg-[#153c32] px-4 py-2 text-sm font-semibold text-white">Continue to marketplace</PageLink>
       </PublicPage>
     )
   }
@@ -66,14 +55,14 @@ function SignInPage({ returnPath, session }) {
         <div className="mx-auto w-full max-w-lg p-6 sm:p-10">
           <BrandLogo />
           <h1 className="mb-5 mt-3 text-4xl font-semibold tracking-tight">Sign in</h1>
-          <AccountForm onAuth={(user) => signIn(user, returnPath)} />
+          <AccountForm onAuth={(user) => onAuth(user, returnPath)} />
         </div>
       </section>
     } />
   )
 }
 
-function SignOutControl({ openOnLoad }) {
+function SignOutControl({ openOnLoad, onSignOut }) {
   const dialog = useRef(null)
 
   useEffect(() => {
@@ -84,14 +73,46 @@ function SignOutControl({ openOnLoad }) {
     <>
       <button type="button" aria-haspopup="dialog" onClick={() => dialog.current.showModal()}
         className="shrink-0 rounded-lg border border-[#dbe5df] px-3 py-2 font-semibold text-[#123b32] hover:bg-[#eef4ee]">Sign out</button>
-      <SignOutDialog dialogRef={dialog} onSignOut={signOut} />
+      <SignOutDialog dialogRef={dialog} onSignOut={onSignOut} />
     </>
   )
 }
 
 export default function App() {
-  const { pathname, search } = window.location
+  const [route, setRoute] = useState(() => window.location.pathname + window.location.search)
+  const { pathname, search } = new URL(route, window.location.origin)
   const [session, setSession] = useState(undefined)
+  useEffect(() => {
+    function restoreRoute() {
+      setRoute(window.location.pathname + window.location.search)
+    }
+    window.addEventListener('popstate', restoreRoute)
+    return () => window.removeEventListener('popstate', restoreRoute)
+  }, [])
+
+  function navigate(path, { replace = false } = {}) {
+    if (path === route && !window.location.hash) return
+    if (replace) window.history.replaceState(null, '', path)
+    else window.history.pushState(null, '', path)
+    setRoute(path)
+    window.scrollTo(0, 0)
+  }
+
+  function signIn(user, returnPath = '/discover') {
+    setSession(user)
+    navigate(returnPath, { replace: true })
+  }
+
+  async function signOut() {
+    try {
+      await api.logout()
+    } catch (error) {
+      if (!(error instanceof ApiError && error.status === 401)) throw new Error('Could not sign out. Please try again.')
+    }
+    setSession(null)
+    navigate('/', { replace: true })
+  }
+
   useEffect(() => {
     try { localStorage.removeItem('nodeva_session') } catch { /* browser storage unavailable */ }
     let active = true
@@ -105,30 +126,29 @@ export default function App() {
   if (session === undefined && !['/about', '/faq', '/how-it-works', '/reset-password'].includes(pathname)) {
     return <p role="status" className="p-6 text-sm text-[#466056]">Loading NODEVA…</p>
   }
-  if (pathname === '/') return <LandingPage signedIn={Boolean(session)} onAuth={signIn} onSignOut={signOut} />
-  if (pathname === '/about') return <AboutPage />
-  if (pathname === '/faq') return <FaqPage />
-  if (pathname === '/how-it-works') return <HowItWorksPage />
-  if (pathname === '/sign-in') {
-    const returnPath = new URLSearchParams(search).get('view') === 'share' ? '/discover?view=share' : '/discover'
-    return <SignInPage session={session} returnPath={returnPath} />
-  }
-  if (pathname === '/reset-password') {
-    return (
+  const shareRequested = new URLSearchParams(search).get('view') === 'share'
+  let page
+  if (pathname === '/') page = <LandingPage signedIn={Boolean(session)} onAuth={signIn} onSignOut={signOut} />
+  else if (pathname === '/about') page = <AboutPage />
+  else if (pathname === '/faq') page = <FaqPage />
+  else if (pathname === '/how-it-works') page = <HowItWorksPage />
+  else if (pathname === '/sign-in' || (pathname === '/discover' && shareRequested && !session)) {
+    page = <SignInPage session={session} onAuth={signIn} returnPath={shareRequested ? '/discover?view=share' : '/discover'} />
+  } else if (pathname === '/reset-password') {
+    page = (
       <div className="min-h-screen bg-neutral-100 p-4">
         <ResetPassword token={new URLSearchParams(search).get('token')}
-          onDone={() => { window.location.href = '/discover' }} />
+          onDone={() => navigate('/discover', { replace: true })} />
       </div>
     )
+  } else {
+    page = <Marketplace key={route} session={session} setSession={setSession} onSignOut={signOut}
+      shareRequested={shareRequested} showSignOut={pathname === '/sign-out'} />
   }
-  if (pathname === '/discover' && new URLSearchParams(search).get('view') === 'share' && !session) {
-    return <SignInPage returnPath="/discover?view=share" />
-  }
-  return <Marketplace session={session} setSession={setSession} showSignOut={pathname === '/sign-out'} />
+  return <PageNavigation.Provider value={navigate}>{page}</PageNavigation.Provider>
 }
 
-function Marketplace({ showSignOut, session, setSession }) {
-  const [shareRequested] = useState(() => new URLSearchParams(window.location.search).get('view') === 'share')
+function Marketplace({ showSignOut, shareRequested, session, setSession, onSignOut }) {
   const [page, setPage] = useState(() => shareRequested && session ? 'share' : 'discover')
   const [discoverView, setDiscoverView] = useState('browse')
   const [lastQuery, setLastQuery] = useState(null)
@@ -351,7 +371,7 @@ function Marketplace({ showSignOut, session, setSession }) {
               className="font-medium text-[#123b32] hover:underline">FAQ</button>
             {session
               ? <><span className="hidden truncate text-[#466056] xl:block">{session.display_name ?? session.email}</span>
-                  <SignOutControl openOnLoad={showSignOut} /></>
+                  <SignOutControl openOnLoad={showSignOut} onSignOut={onSignOut} /></>
               : <button type="button" aria-haspopup="dialog" onClick={() => openSignIn(signInDialog.current)}
                   className="shrink-0 rounded-lg bg-[#153c32] px-3 py-2 font-semibold text-white hover:bg-[#225849] sm:px-4">Sign in</button>}
           </div>

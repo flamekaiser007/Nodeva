@@ -11,6 +11,7 @@ vi.mock('./api', async (importOriginal) => {
       ...original.api,
       listNodes: vi.fn().mockResolvedValue({ nodes: [] }),
       login: vi.fn(),
+      logout: vi.fn(),
       session: vi.fn(),
       getReservation: vi.fn(),
       myReservations: vi.fn().mockResolvedValue({ reservations: [] }),
@@ -26,26 +27,47 @@ vi.mock('./api', async (importOriginal) => {
 
 beforeEach(() => {
   vi.clearAllMocks()
+  vi.spyOn(window, 'scrollTo').mockImplementation(() => {})
   api.session.mockResolvedValue(null)
   window.history.replaceState(null, '', '/discover')
 })
 
 afterEach(() => {
   localStorage.clear()
+  vi.restoreAllMocks()
   window.history.replaceState(null, '', '/')
 })
 
 test('home introduces NODEVA and Start now links to the marketplace', async () => {
   window.history.replaceState(null, '', '/')
-  const { rerender } = render(<App />)
+  render(<App />)
   expect(await screen.findByRole('heading', { name: /Rent compute.*Share spare capacity/i })).toBeInTheDocument()
   const start = await screen.findByRole('link', { name: 'Start now' })
   expect(start).toHaveAttribute('href', '/discover')
   expect(api.listNodes).not.toHaveBeenCalled()
 
-  window.history.pushState(null, '', start.getAttribute('href'))
-  rerender(<App />)
+  fireEvent.click(start)
   expect(await screen.findByRole('heading', { name: /Available machines/ })).toBeInTheDocument()
+  expect(window.location.pathname).toBe('/discover')
+  expect(api.session).toHaveBeenCalledTimes(1)
+})
+
+test('public page links keep one document and respond to browser history', async () => {
+  window.history.replaceState(null, '', '/')
+  render(<App />)
+  const nav = within(await screen.findByRole('navigation', { name: 'Homepage' }))
+  fireEvent.click(nav.getByRole('link', { name: 'About' }))
+  expect(screen.getByRole('heading', { name: 'About NODEVA', level: 1 })).toBeInTheDocument()
+  expect(window.location.pathname).toBe('/about')
+  fireEvent.click(screen.getByRole('link', { name: 'Read the FAQ' }))
+  expect(screen.getByRole('heading', { name: 'Frequently asked questions', level: 1 })).toBeInTheDocument()
+  expect(window.location.pathname).toBe('/faq')
+
+  window.history.back()
+  expect(await screen.findByRole('heading', { name: 'About NODEVA', level: 1 })).toBeInTheDocument()
+  window.history.forward()
+  expect(await screen.findByRole('heading', { name: 'Frequently asked questions', level: 1 })).toBeInTheDocument()
+  expect(api.session).toHaveBeenCalledTimes(1)
 })
 
 test('Discover combines browse and search, while My Compute has its own page', async () => {
@@ -92,6 +114,33 @@ test('both landing-page sign-in buttons open the same login form', async () => {
   expect(await screen.findByRole('form', { name: 'Account access' })).toBeInTheDocument()
   expect(screen.getByRole('textbox', { name: 'Email' })).toHaveFocus()
   expect(window.location.pathname).toBe('/')
+})
+
+test('landing sign-in and marketplace sign-out update the session without reloading', async () => {
+  window.history.replaceState(null, '', '/')
+  api.login.mockResolvedValue({ user: { display_name: 'Test Renter' } })
+  api.logout.mockResolvedValue(undefined)
+  const { container } = render(<App />)
+  const [trigger] = await screen.findAllByRole('button', { name: 'Sign in' })
+  const signInDialog = container.querySelector('dialog[aria-labelledby="sign-in-title"]')
+  signInDialog.showModal = () => { signInDialog.open = true }
+  fireEvent.click(trigger)
+  const form = screen.getByRole('form', { name: 'Account access' })
+  fireEvent.change(within(form).getByLabelText('Email'), { target: { value: 'renter@example.test' } })
+  fireEvent.change(within(form).getByLabelText('Password'), { target: { value: 'test-password' } })
+  fireEvent.submit(form)
+
+  const signOut = await screen.findByRole('button', { name: 'Sign out' })
+  expect(window.location.pathname).toBe('/discover')
+  const signOutDialog = container.querySelector('dialog[aria-labelledby="sign-out-title"]')
+  signOutDialog.showModal = () => { signOutDialog.open = true }
+  fireEvent.click(signOut)
+  fireEvent.click(within(screen.getByRole('dialog', { name: 'Sign out of NODEVA?' })).getByRole('button', { name: 'Sign out' }))
+
+  expect(await screen.findAllByRole('button', { name: 'Sign in' })).toHaveLength(2)
+  expect(window.location.pathname).toBe('/')
+  expect(api.logout).toHaveBeenCalledTimes(1)
+  expect(api.session).toHaveBeenCalledTimes(1)
 })
 
 test('marketplace sign-in opens in place and keeps the current search after login', async () => {
@@ -149,14 +198,13 @@ test.each([
 ])('%s links %s to the provider dashboard (%s)', async (path, label, navigation) => {
   api.session.mockResolvedValue({ user: { display_name: 'Test Provider' } })
   window.history.replaceState(null, '', path)
-  const { rerender } = render(<App />)
+  render(<App />)
   const scope = navigation ? within(await screen.findByRole('navigation', { name: navigation })) : screen
   const shareLink = await scope.findByRole('link', { name: label, exact: true })
   expect(shareLink).toHaveAttribute('href', '/discover?view=share')
 
-  window.history.pushState(null, '', shareLink.getAttribute('href'))
-  rerender(<App />)
-  expect(screen.getByRole('heading', { name: 'Share Compute' })).toBeInTheDocument()
+  fireEvent.click(shareLink)
+  expect(await screen.findByRole('heading', { name: 'Share Compute' })).toBeInTheDocument()
   expect(screen.queryByRole('heading', { name: 'Sign in' })).toBeNull()
   expect(await screen.findByRole('heading', { name: 'My Machines' })).toBeInTheDocument()
 })

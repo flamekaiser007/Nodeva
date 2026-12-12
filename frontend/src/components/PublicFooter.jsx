@@ -1,3 +1,4 @@
+import PageLink from './PageLink'
 import Brand from './Brand'
 
 export default function PublicFooter({ onOpenHelp, accountAction } = {}) {
@@ -9,16 +10,16 @@ export default function PublicFooter({ onOpenHelp, accountAction } = {}) {
           <p className="mt-2 text-sm text-[#466056]">A marketplace for rentable CPU and GPU compute.</p>
         </div>
         <nav aria-label="Footer" className="flex flex-wrap gap-x-6 gap-y-3 pt-2 text-sm font-medium">
-          <a href="/discover">Discover</a>
-          <a href="/about">About</a>
+          <PageLink href="/discover">Discover</PageLink>
+          <PageLink href="/about">About</PageLink>
           {onOpenHelp
             ? <button type="button" aria-haspopup="dialog" onClick={() => onOpenHelp('how-it-works')} className="text-left hover:underline">How it works</button>
-            : <a href="/how-it-works">How it works</a>}
-          <a href="/discover?view=share">For providers</a>
+            : <PageLink href="/how-it-works">How it works</PageLink>}
+          <PageLink href="/discover?view=share">For providers</PageLink>
           {onOpenHelp
             ? <button type="button" aria-haspopup="dialog" onClick={() => onOpenHelp('faq')} className="text-left hover:underline">FAQ</button>
-            : <a href="/faq">FAQ</a>}
-          {accountAction ?? <a href="/sign-in">Sign in</a>}
+            : <PageLink href="/faq">FAQ</PageLink>}
+          {accountAction ?? <PageLink href="/sign-in">Sign in</PageLink>}
         </nav>
       </div>
     </footer>

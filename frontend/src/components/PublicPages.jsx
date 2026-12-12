@@ -1,3 +1,4 @@
+import PageLink from './PageLink'
 import { useState } from 'react'
 import AskQuestion from './AskQuestion'
 import Brand from './Brand'
@@ -35,10 +36,10 @@ export function PublicPage({ title, children, narrow = false, hero }) {
         <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-3 px-4 py-4 sm:px-8">
           <Brand />
           <nav aria-label="Main navigation" className="flex flex-wrap items-center gap-x-4 gap-y-2 text-sm font-medium">
-            <a href="/about" aria-current={title === 'About NODEVA' ? 'page' : undefined}>About</a>
-            <a href="/how-it-works" aria-current={title === 'How it works' ? 'page' : undefined}>How it works</a>
-            <a href="/faq" aria-current={title === 'Frequently asked questions' ? 'page' : undefined}>FAQ</a>
-            <a href="/discover" className="rounded-lg bg-[#153c32] px-3 py-2 text-white">Discover</a>
+            <PageLink href="/about" aria-current={title === 'About NODEVA' ? 'page' : undefined}>About</PageLink>
+            <PageLink href="/how-it-works" aria-current={title === 'How it works' ? 'page' : undefined}>How it works</PageLink>
+            <PageLink href="/faq" aria-current={title === 'Frequently asked questions' ? 'page' : undefined}>FAQ</PageLink>
+            <PageLink href="/discover" className="rounded-lg bg-[#153c32] px-3 py-2 text-white">Discover</PageLink>
           </nav>
         </div>
       </header>
@@ -105,7 +106,7 @@ export function HowItWorksPage() {
       <div className="mt-6"><HowItWorksContent /></div>
       <div className="mt-6 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[#dce6de] bg-white p-5">
         <p className="text-sm text-[#466056]">Questions about accounts, GPU access, or worker setup?</p>
-        <a href="/faq" className="text-sm font-semibold text-[#153c32] underline underline-offset-4">Read the FAQ</a>
+        <PageLink href="/faq" className="text-sm font-semibold text-[#153c32] underline underline-offset-4">Read the FAQ</PageLink>
       </div>
     </PublicPage>
   )
@@ -146,9 +147,9 @@ function Guide({ id, title, steps, href, action }) {
           )
         })}
       </ol>
-      <a href={href} className="rounded-lg bg-[#153c32] px-4 py-2.5 text-sm font-semibold text-white hover:bg-[#225849]">
+      <PageLink href={href} className="rounded-lg bg-[#153c32] px-4 py-2.5 text-sm font-semibold text-white hover:bg-[#225849]">
         {action} <span aria-hidden="true">→</span>
-      </a>
+      </PageLink>
     </section>
   )
 }

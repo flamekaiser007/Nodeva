@@ -1,3 +1,4 @@
+import PageLink from './PageLink'
 import { PublicPage } from './PublicPages'
 
 const jobSteps = [
@@ -15,7 +16,7 @@ export default function AboutPage() {
           <p className="landing-enter mt-4 max-w-lg text-base leading-relaxed text-[#d1e9de] [--landing-delay:90ms] sm:text-lg">
             NODEVA connects people who need CPU or GPU time with independent providers who have spare capacity.
           </p>
-          <a href="/discover" className="workspace-hero-action landing-action landing-enter mt-6 [--landing-delay:160ms]">Explore the marketplace <span className="landing-arrow" aria-hidden="true">→</span></a>
+          <PageLink href="/discover" className="workspace-hero-action landing-action landing-enter mt-6 [--landing-delay:160ms]">Explore the marketplace <span className="landing-arrow" aria-hidden="true">→</span></PageLink>
         </div>
         <div className="about-banner-art discover-banner-art relative min-h-44 overflow-hidden" aria-hidden="true">
           <img src="/nodeva-compute-modules.webp" alt="" width="1586" height="992"
@@ -36,14 +37,14 @@ export default function AboutPage() {
           <p className="mb-5 mt-3 text-sm leading-relaxed text-[#466056]">
             Find a machine that fits your workload and budget. Reserve a time, submit a container job, and follow its progress in My Compute.
           </p>
-          <a href="/discover" className="landing-action mt-auto inline-flex items-center gap-2 font-semibold text-[#245943] hover:underline">Browse machines <span className="landing-arrow" aria-hidden="true">→</span></a>
+          <PageLink href="/discover" className="landing-action mt-auto inline-flex items-center gap-2 font-semibold text-[#245943] hover:underline">Browse machines <span className="landing-arrow" aria-hidden="true">→</span></PageLink>
         </section>
         <section aria-labelledby="about-providers" className="landing-card landing-enter flex flex-col items-start rounded-3xl border border-[#cbded1] bg-[#e7f2e9] p-6 shadow-sm [--landing-delay:90ms] sm:p-8">
           <h2 id="about-providers" className="text-2xl font-semibold tracking-tight">Share spare capacity</h2>
           <p className="mb-5 mt-3 text-sm leading-relaxed text-[#466056]">
             Enroll a machine, set an hourly rate, and open booking windows. Use Share Compute to check worker readiness and manage availability.
           </p>
-          <a href="/discover?view=share" className="landing-action mt-auto inline-flex items-center gap-2 font-semibold text-[#245943] hover:underline">For providers <span className="landing-arrow" aria-hidden="true">→</span></a>
+          <PageLink href="/discover?view=share" className="landing-action mt-auto inline-flex items-center gap-2 font-semibold text-[#245943] hover:underline">For providers <span className="landing-arrow" aria-hidden="true">→</span></PageLink>
         </section>
       </div>
 
@@ -63,7 +64,7 @@ export default function AboutPage() {
       <section aria-labelledby="about-controls" className="about-section-enter mt-10 grid gap-6 rounded-3xl border border-[#dce6de] bg-white p-6 sm:mt-8 sm:grid-cols-[1fr_1.4fr] sm:p-9">
         <div>
           <h2 id="about-controls" className="text-2xl font-semibold tracking-tight">What you can check</h2>
-          <a href="/faq" className="mt-3 inline-block text-sm font-semibold text-[#245943] underline underline-offset-4">Read the FAQ</a>
+          <PageLink href="/faq" className="mt-3 inline-block text-sm font-semibold text-[#245943] underline underline-offset-4">Read the FAQ</PageLink>
         </div>
         <dl className="space-y-4 text-sm leading-relaxed">
           <div>

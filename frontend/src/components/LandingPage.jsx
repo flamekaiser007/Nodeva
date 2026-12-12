@@ -1,3 +1,4 @@
+import PageLink from './PageLink'
 import { useRef, useState } from 'react'
 import Brand from './Brand'
 import PublicFooter from './PublicFooter'
@@ -36,16 +37,16 @@ export default function LandingPage({ signedIn, onAuth, onSignOut }) {
         <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-3 px-4 py-4 sm:px-8">
           <Brand />
           <nav aria-label="Homepage" className="order-last flex w-full flex-wrap gap-x-5 gap-y-2 text-sm font-medium text-[#466056] xl:order-none xl:w-auto">
-            <a className="hover:text-[#103c30]" href="/about">About</a>
+            <PageLink className="hover:text-[#103c30]" href="/about">About</PageLink>
             <a className="hover:text-[#103c30]" href="#workloads">Workloads</a>
             <button type="button" aria-haspopup="dialog" onClick={() => openHelp('how-it-works')} className="hover:text-[#103c30]">How it works</button>
-            <a className="hover:text-[#103c30]" href="/discover?view=share">For providers</a>
+            <PageLink className="hover:text-[#103c30]" href="/discover?view=share">For providers</PageLink>
             <button type="button" aria-haspopup="dialog" onClick={() => openHelp('faq')} className="hover:text-[#103c30]">FAQ</button>
           </nav>
           <div className="flex flex-wrap items-center gap-2 sm:gap-3">
             <button type="button" aria-haspopup="dialog" onClick={openAccount}
               className="rounded-lg px-3 py-2 text-sm font-semibold text-[#123b32] hover:bg-emerald-50">{accountLabel}</button>
-            <a href="/discover" className="rounded-lg bg-[#153c32] px-3 py-2 text-sm font-semibold text-white hover:bg-[#225849] sm:px-4">Open marketplace</a>
+            <PageLink href="/discover" className="rounded-lg bg-[#153c32] px-3 py-2 text-sm font-semibold text-white hover:bg-[#225849] sm:px-4">Open marketplace</PageLink>
           </div>
         </div>
       </header>
@@ -61,9 +62,9 @@ export default function LandingPage({ signedIn, onAuth, onSignOut }) {
                 Book CPU and GPU time from independent providers for rendering, video encoding, AI inference, and other container jobs.
               </p>
               <div className="landing-enter mt-7 flex flex-wrap items-center gap-3 [--landing-delay:160ms]">
-                <a href="/discover" className="landing-action group inline-flex items-center gap-4 rounded-xl bg-[#bcf0ce] px-5 py-3 font-semibold text-[#123b32] hover:bg-white">
+                <PageLink href="/discover" className="landing-action group inline-flex items-center gap-4 rounded-xl bg-[#bcf0ce] px-5 py-3 font-semibold text-[#123b32] hover:bg-white">
                   Start now <span aria-hidden="true" className="landing-arrow">→</span>
-                </a>
+                </PageLink>
                 <button type="button" aria-haspopup="dialog" onClick={() => openHelp('how-it-works')} className="rounded-xl border border-[#9bbbac]/50 px-5 py-3 font-semibold text-white hover:bg-white/10">How it works</button>
               </div>
             </div>
@@ -100,9 +101,9 @@ export default function LandingPage({ signedIn, onAuth, onSignOut }) {
                 Enroll it, set your hourly rate, and choose your booking windows. Use Share Compute to check connectivity, run a Docker test, and see the capacity renters can book.
               </p>
             </div>
-            <a href="/discover?view=share" className="landing-action group inline-flex w-fit items-center gap-4 rounded-xl bg-[#153c32] px-4 py-2.5 text-sm font-semibold text-white hover:bg-[#225849]">
+            <PageLink href="/discover?view=share" className="landing-action group inline-flex w-fit items-center gap-4 rounded-xl bg-[#153c32] px-4 py-2.5 text-sm font-semibold text-white hover:bg-[#225849]">
               Share compute <span aria-hidden="true" className="landing-arrow">→</span>
-            </a>
+            </PageLink>
           </section>
         </div>
       </main>
