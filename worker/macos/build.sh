@@ -2,6 +2,20 @@
 set -euo pipefail
 cd "$(dirname "$0")"
 [[ "$(uname -s)" == Darwin ]] || { echo "Build on macOS." >&2; exit 1; }
+sign_identity="${NODEVA_SIGN_IDENTITY:--}"
+notary_profile="${NODEVA_NOTARY_PROFILE:-}"
+output_dir="$PWD/dist"
+if [[ "$sign_identity" != - || -n "$notary_profile" ]]; then
+  if [[ "$sign_identity" != 'Developer ID Application: '* || -z "$notary_profile" ]]; then
+    echo 'Distribution builds require NODEVA_SIGN_IDENTITY (Developer ID Application) and NODEVA_NOTARY_PROFILE (notarytool keychain profile).' >&2
+    exit 1
+  fi
+  if ! security find-identity -v -p codesigning | grep -Fq "\"$sign_identity\""; then
+    echo 'The requested Developer ID Application signing identity is unavailable in the Keychain.' >&2
+    exit 1
+  fi
+  output_dir="$output_dir/notarized"
+fi
 arch="${NODEVA_MAC_ARCH:-$(uname -m)}"
 case "$arch" in
   arm64)
@@ -14,7 +28,7 @@ case "$arch" in
 esac
 version=2.3.1
 lima_archive="${NODEVA_LIMA_ARCHIVE:-$PWD/build/lima-$version-$arch.tar.gz}"
-mkdir -p build dist
+mkdir -p build "$output_dir"
 if [[ ! -f "$lima_archive" ]]; then
   curl --fail --location --retry 2 --output "$lima_archive.partial" \
     "https://github.com/lima-vm/lima/releases/download/v$version/lima-$version-Darwin-$arch.tar.gz"
@@ -48,7 +62,33 @@ cat > "$app/Contents/Info.plist" <<'PLIST'
 PLIST
 swiftc -target "$arch-apple-macosx14.0" -module-cache-path "$staging/swift-cache" \
   Provider.swift -o "$app/Contents/MacOS/NODEVAProvider"
-codesign --force --sign "${NODEVA_SIGN_IDENTITY:--}" "$app"
+if [[ -n "$notary_profile" ]]; then
+  # Preserve Lima’s virtualization entitlement when re-signing its Mach-O helpers.
+  find "$resources/lima" -type f -print0 > "$staging/lima-files"
+  while IFS= read -r -d '' file_path; do
+    if [[ "$(file -b "$file_path")" == *Mach-O* ]]; then
+      codesign --force --sign "$sign_identity" --timestamp --options runtime \
+        --preserve-metadata=entitlements "$file_path"
+    fi
+  done < "$staging/lima-files"
+  codesign --force --sign "$sign_identity" --timestamp --options runtime "$app"
+else
+  codesign --force --sign - "$app"
+fi
 codesign --verify --deep --strict "$app"
-ditto -c -k --keepParent "$app" "$PWD/dist/NODEVA-Provider-macOS-$arch.zip"
-printf '%s\n' "$PWD/dist/NODEVA-Provider-macOS-$arch.zip"
+archive="NODEVA-Provider-macOS-$arch.zip"
+if [[ -n "$notary_profile" ]]; then
+  ditto -c -k --keepParent "$app" "$staging/notary.zip"
+  xcrun notarytool submit "$staging/notary.zip" --keychain-profile "$notary_profile" --wait
+  xcrun stapler staple "$app"
+fi
+ditto -c -k --keepParent "$app" "$staging/$archive"
+if [[ -n "$notary_profile" ]]; then
+  ditto -x -k "$staging/$archive" "$staging/distribution-check"
+  packaged_app="$staging/distribution-check/NODEVA Provider.app"
+  codesign --verify --deep --strict "$packaged_app"
+  xcrun stapler validate "$packaged_app"
+  syspolicy_check distribution "$packaged_app"
+fi
+mv "$staging/$archive" "$output_dir/$archive"
+printf '%s\n' "$output_dir/$archive"

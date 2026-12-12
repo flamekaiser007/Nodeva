@@ -9,7 +9,7 @@ the first setup and container image downloads.
 
 | Host | Package | Requirements |
 | --- | --- | --- |
-| macOS | `NODEVA-Provider-macOS-arm64.zip` or `NODEVA-Provider-macOS-x86_64.zip` | macOS 14 or newer on Apple M-series or Intel |
+| macOS | Desktop download paused pending Apple notarization | macOS 14 or newer on Apple M-series or Intel |
 | Windows | `NODEVA-Provider-Windows-x64.zip` | Windows 11 on 64-bit Intel or AMD with virtualization enabled. The launcher can request administrator approval to enable WSL 2 and Windows may need a restart. |
 | Linux | `NODEVA-Provider-Linux-x86_64.tar.gz` | 64-bit Intel or AMD. The launcher can install QEMU and OpenSSH with approval on Ubuntu and Debian. Other distributions need equivalent virtualization tools. If `/dev/kvm` exists, your account needs permission to use it. |
 

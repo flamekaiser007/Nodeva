@@ -47,5 +47,21 @@ On a build Mac with Swift command line tools and Python 3.11+
 with pip, run `bash worker/macos/build.sh` from the repository root. The output
 is `worker/macos/dist/NODEVA-Provider-macOS-<arch>.zip`. Set
 `NODEVA_MAC_ARCH=x86_64` to cross-build for Intel. By default the build
-is ad-hoc signed for local testing. Public distribution requires Developer ID
-signing and notarization. Set `NODEVA_SIGN_IDENTITY` for the app signature.
+is ad-hoc signed for local testing. For a public release, install a Developer ID
+Application signing identity in the build Mac’s Keychain and set up a
+`notarytool` Keychain profile. Provide the identity name and profile name for
+each architecture.
+
+```sh
+NODEVA_SIGN_IDENTITY='Developer ID Application: Your Name (TEAMID)' \
+  NODEVA_NOTARY_PROFILE='nodeva-notary' NODEVA_MAC_ARCH=arm64 \
+  bash worker/macos/build.sh
+```
+
+Use `NODEVA_MAC_ARCH=x86_64` for the Intel archive. Publish the ZIPs from
+`worker/macos/dist/notarized/` after first launch succeeds on a clean Mac with
+each architecture. The build re-signs bundled Mach-O helpers while preserving
+Lima’s virtualization entitlement, then notarizes the app, staples the ticket,
+and checks the extracted archive with macOS’s distribution policy tool.
+
+See [Apple’s notarization workflow](https://developer.apple.com/documentation/security/customizing-the-notarization-workflow) for creating the Keychain profile.

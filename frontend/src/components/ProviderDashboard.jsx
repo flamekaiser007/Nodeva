@@ -745,12 +745,10 @@ function EnrollNodeForm({ onEnrolled }) {
       <section aria-labelledby="provider-app-setup" className="rounded-xl border border-[#dbe5df] bg-[#f3f8f4] p-4 text-sm text-[#284b3c]">
         <h3 id="provider-app-setup" className="font-semibold text-[#153c32]">Use the NODEVA Provider app</h3>
         <p className="mt-1">Choose a CPU-sharing preview for your computer. The launcher sets up Python and the container engine inside its managed Linux environment.</p>
-        <div className="mt-3 grid grid-cols-2 gap-2 sm:grid-cols-4" aria-label="Provider preview downloads">
+        <div className="mt-3 grid grid-cols-2 gap-2" aria-label="Provider preview downloads">
           {[
             ['Windows x64', 'NODEVA-Provider-Windows-x64.zip'],
             ['Linux x64', 'NODEVA-Provider-Linux-x86_64.tar.gz'],
-            ['Mac · Apple chip', 'NODEVA-Provider-macOS-arm64.zip'],
-            ['Mac · Intel chip', 'NODEVA-Provider-macOS-x86_64.zip'],
           ].map(([platform, filename]) => (
             <a key={filename} href={`https://github.com/flamekaiser007/Nodeva/releases/download/provider-preview-v0.1.1/${filename}`}
               className="flex min-h-11 items-center justify-center gap-2 rounded-lg border border-[#baccbf] bg-white px-2 py-2 text-center text-xs font-semibold text-[#153c32] hover:bg-emerald-50 sm:text-sm"
@@ -759,6 +757,7 @@ function EnrollNodeForm({ onEnrolled }) {
             </a>
           ))}
         </div>
+        <p className="mt-2 text-xs">Mac downloads are paused while the Provider app awaits Apple notarization.</p>
         <p className="mt-2 text-xs">CPU jobs only. Windows may need administrator approval to enable WSL 2. Ubuntu and Debian may ask to install virtualization tools. See the setup guide for platform and signing requirements.</p>
         <ol className="mt-2 list-decimal space-y-1 pl-5">
           <li>Open the app or launcher on the computer you’re sharing. Choose the setup option and copy its public identity.</li>
