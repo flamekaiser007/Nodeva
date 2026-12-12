@@ -3,6 +3,12 @@ set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
 [[ "$(uname -s)-$(uname -m)" == Linux-x86_64 ]] || { echo 'This preview requires 64-bit Intel or AMD Linux.' >&2; exit 1; }
 runtime() { bash "$here/runtime.sh" "$@"; }
+check_kvm_access() {
+  if [[ -c /dev/kvm && ( ! -r /dev/kvm || ! -w /dev/kvm ) ]]; then
+    echo 'QEMU needs access to /dev/kvm. Ask your administrator for access (typically by joining the kvm group), then sign out and back in.' >&2
+    return 1
+  fi
+}
 install_runtime_tools() {
   if command -v qemu-system-x86_64 >/dev/null && command -v qemu-img >/dev/null &&
      command -v ssh >/dev/null && command -v scp >/dev/null && command -v ssh-keygen >/dev/null; then
@@ -20,6 +26,7 @@ install_runtime_tools() {
 }
 prepare() {
   install_runtime_tools || return
+  check_kvm_access || return
   runtime prepare
 }
 launch_worker() {
@@ -28,6 +35,7 @@ launch_worker() {
     echo 'Enter the Node ID and positive hourly price in paise from My Machines.' >&2
     return 1
   }
+  check_kvm_access || return
   runtime start "$1" "$2"
 }
 if (( $# )); then
@@ -43,8 +51,11 @@ while true; do
   printf '\nNODEVA Provider\n1. Set up and show public identity\n2. Start sharing\n3. Check status\n4. Stop sharing\n5. Exit\n'
   read -r -p 'Choose an option: ' option || exit 0
   case "$option" in
-    1) prepare || echo 'Setup failed. Review the output and try again.'
-       echo 'Enroll the public identity at https://nodeva-frontend.onrender.com/discover?view=share' ;;
+    1) if prepare; then
+         echo 'Enroll the public identity at https://nodeva-frontend.onrender.com/discover?view=share'
+       else
+         echo 'Setup failed. Review the output and try again.'
+       fi ;;
     2) read -r -p 'Node ID: ' node
        read -r -p 'Price in paise/hour: ' price
        launch_worker "$node" "$price" || echo 'Could not start sharing.' ;;
