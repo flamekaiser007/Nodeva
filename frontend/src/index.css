@@ -158,6 +158,42 @@ html:has(.public-dialog[open]) {
   overflow: hidden;
 }
 
+@media (max-width: 39.999rem) {
+  .mobile-public-nav {
+    justify-content: space-between;
+    gap: 0 0.5rem;
+  }
+
+  .mobile-public-nav > :is(a, button),
+  .marketplace-actions > button {
+    display: inline-flex;
+    align-items: center;
+    min-height: 44px;
+  }
+
+  .marketplace-actions { column-gap: 0.5rem; }
+
+  .marketplace-tabs > button {
+    flex: 1;
+    min-width: 0;
+    min-height: 44px;
+    padding-inline: 0.25rem;
+  }
+
+  /* Keep native date controls within their column and avoid iOS focus zoom. */
+  input:not([type='radio'], [type='checkbox'], [type='range']),
+  select,
+  textarea {
+    min-width: 0;
+    max-width: 100%;
+    font-size: 1rem;
+  }
+
+  input[type='datetime-local'] { width: 100%; }
+
+  .public-dialog { overscroll-behavior: contain; }
+}
+
 @media (prefers-reduced-motion: no-preference) {
   .public-dialog[open] {
     animation: workflow-enter 220ms ease-out;

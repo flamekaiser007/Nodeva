@@ -362,14 +362,14 @@ function Marketplace({ showSignOut, shareRequested, session, setSession, onSignO
       <header className="border-b border-[#dbe5df] bg-white">
         <div className="mx-auto grid max-w-7xl grid-cols-[auto_minmax(0,1fr)] items-center gap-x-4 gap-y-3 px-4 py-4 sm:px-8 lg:grid-cols-[1fr_auto_1fr]">
           <Brand />
-          <nav aria-label="Main navigation" className="col-span-2 row-start-2 flex w-fit max-w-full flex-wrap gap-1 rounded-xl bg-[#eef4ee] p-1 lg:col-auto lg:row-auto">
+          <nav aria-label="Main navigation" className="marketplace-tabs col-span-2 row-start-2 flex w-full max-w-full gap-1 rounded-xl bg-[#eef4ee] p-1 sm:w-fit lg:col-auto lg:row-auto">
             <NavButton active={page === 'discover'} onClick={() => navigate('discover')}>Discover</NavButton>
             {session && <>
               <NavButton active={page === 'compute'} onClick={() => navigate('compute')}>My Compute</NavButton>
               <NavButton active={page === 'share'} onClick={() => navigate('share')}>Share Compute</NavButton>
             </>}
           </nav>
-          <div className="col-start-2 row-start-1 flex min-w-0 flex-wrap items-center justify-end gap-x-3 gap-y-1 text-sm lg:col-auto lg:row-auto">
+          <div className="marketplace-actions col-start-2 row-start-1 flex min-w-0 flex-wrap items-center justify-end gap-x-3 gap-y-1 text-sm lg:col-auto lg:row-auto">
             <button type="button" aria-haspopup="dialog" onClick={() => openHelp('how-it-works')}
               className="font-medium text-[#123b32] hover:underline">How it works</button>
             <button type="button" aria-haspopup="dialog" onClick={() => openHelp('faq')}

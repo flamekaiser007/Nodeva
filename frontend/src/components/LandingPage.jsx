@@ -36,7 +36,7 @@ export default function LandingPage({ signedIn, sessionLoading, onAuth, onSignOu
       <header className="border-b border-[#dce6de] bg-[#f5f7f3]">
         <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-3 px-4 py-4 sm:px-8">
           <Brand />
-          <nav aria-label="Homepage" className="order-last flex w-full flex-wrap gap-x-5 gap-y-2 text-sm font-medium text-[#466056] xl:order-none xl:w-auto">
+          <nav aria-label="Homepage" className="mobile-public-nav order-last flex w-full flex-wrap gap-x-5 gap-y-2 text-sm font-medium text-[#466056] xl:order-none xl:w-auto">
             <PageLink className="hover:text-[#103c30]" href="/about">About</PageLink>
             <a className="hover:text-[#103c30]" href="#workloads">Workloads</a>
             <button type="button" aria-haspopup="dialog" onClick={() => openHelp('how-it-works')} className="hover:text-[#103c30]">How it works</button>
@@ -45,8 +45,8 @@ export default function LandingPage({ signedIn, sessionLoading, onAuth, onSignOu
           </nav>
           <div className="flex flex-wrap items-center gap-2 sm:gap-3">
             <button type="button" aria-haspopup="dialog" disabled={sessionLoading} onClick={openAccount}
-              className="rounded-lg px-3 py-2 text-sm font-semibold text-[#123b32] hover:bg-emerald-50">{accountLabel}</button>
-            <PageLink href="/discover" className="rounded-lg bg-[#153c32] px-3 py-2 text-sm font-semibold text-white hover:bg-[#225849] sm:px-4">Open marketplace</PageLink>
+              className="min-h-11 rounded-lg px-2 py-2 text-sm font-semibold text-[#123b32] hover:bg-emerald-50 sm:min-h-0 sm:px-3">{accountLabel}</button>
+            <PageLink href="/discover" className="inline-flex min-h-11 items-center rounded-lg bg-[#153c32] px-2.5 py-2 text-sm font-semibold text-white hover:bg-[#225849] sm:min-h-0 sm:px-4"><span className="hidden sm:inline">Open marketplace</span><span className="sm:hidden">Marketplace</span></PageLink>
           </div>
         </div>
       </header>
@@ -54,21 +54,21 @@ export default function LandingPage({ signedIn, sessionLoading, onAuth, onSignOu
       <main id="main-content">
         <section aria-labelledby="landing-title" className="mx-auto max-w-7xl px-4 py-6 sm:px-8 sm:py-9">
           <div className="landing-hero relative isolate grid overflow-hidden rounded-[1.75rem] border border-[#265145] bg-[#0b2620] text-white shadow-xl shadow-[#14382a]/15 lg:grid-cols-[1.05fr_1fr]">
-            <div className="relative z-10 px-6 py-10 sm:px-10 sm:py-15 lg:py-16">
-              <h1 id="landing-title" className="landing-enter max-w-xl text-[clamp(2.65rem,5.3vw,5rem)] font-semibold leading-[1.02] tracking-[-0.06em]">
+            <div className="relative z-10 min-w-0 px-4 pt-7 pb-4 sm:px-10 sm:py-15 lg:py-16">
+              <h1 id="landing-title" className="landing-enter max-w-xl text-[clamp(2rem,8.5vw,2.65rem)] font-semibold leading-[1.02] tracking-[-0.06em] sm:text-[clamp(2.65rem,5.3vw,5rem)]">
                 Rent compute.<br /><span className="text-[#a8ebc5]">Share spare capacity.</span>
               </h1>
               <p className="landing-enter mt-5 max-w-md text-base leading-relaxed text-[#d3e8dc] [--landing-delay:80ms] sm:text-lg">
                 Book CPU and GPU time from independent providers for rendering, video encoding, AI inference, and other container jobs.
               </p>
               <div className="landing-enter mt-7 flex flex-wrap items-center gap-3 [--landing-delay:160ms]">
-                <PageLink href="/discover" className="landing-action group inline-flex items-center gap-4 rounded-xl bg-[#bcf0ce] px-5 py-3 font-semibold text-[#123b32] hover:bg-white">
+                <PageLink href="/discover" className="landing-action group inline-flex items-center gap-2 rounded-xl bg-[#bcf0ce] px-3 py-3 text-sm font-semibold text-[#123b32] hover:bg-white sm:gap-4 sm:px-5 sm:text-base">
                   Start now <span aria-hidden="true" className="landing-arrow">→</span>
                 </PageLink>
-                <button type="button" aria-haspopup="dialog" onClick={() => openHelp('how-it-works')} className="rounded-xl border border-[#9bbbac]/50 px-5 py-3 font-semibold text-white hover:bg-white/10">How it works</button>
+                <button type="button" aria-haspopup="dialog" onClick={() => openHelp('how-it-works')} className="rounded-xl border border-[#9bbbac]/50 px-3 py-3 text-sm font-semibold text-white hover:bg-white/10 sm:px-5 sm:text-base">How it works</button>
               </div>
             </div>
-            <div className="landing-image relative isolate aspect-[16/10] overflow-hidden lg:aspect-auto">
+            <div className="landing-image relative isolate aspect-[16/8] overflow-hidden sm:aspect-[16/10] lg:aspect-auto">
               <img src="/nodeva-compute-modules.webp" alt="Two interlocking green compute modules with a glowing arrow between them" width="1586" height="992"
                 fetchPriority="high" className="absolute inset-0 h-full w-full object-cover" />
               <div aria-hidden="true" className="landing-image-shade pointer-events-none absolute inset-0" />

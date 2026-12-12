@@ -1,6 +1,6 @@
 import PageLink from './PageLink'
 export function BrandLogo() {
-  return <img src="/nodeva-logo.png" width="560" height="100" alt="" className="h-auto w-32 sm:w-40" />
+  return <img src="/nodeva-logo.png" width="560" height="100" alt="" className="h-auto w-24 sm:w-40" />
 }
 
 export default function Brand() {

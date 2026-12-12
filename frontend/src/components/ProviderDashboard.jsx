@@ -236,7 +236,7 @@ function CalendarEmptyState() {
           <button type="button" onClick={() => setMonthOffset((value) => value + 1)} className="rounded px-2 py-1 hover:bg-neutral-100" aria-label="Next month">→</button>
         </div>
       </div>
-      <div className="grid grid-cols-7 overflow-hidden rounded-lg border border-neutral-200" role="grid" aria-label="Empty monthly availability calendar">
+      <div className="grid grid-cols-7 overflow-hidden rounded-lg border border-neutral-200 text-xs sm:text-sm" role="grid" aria-label="Empty monthly availability calendar">
         {['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'].map((name) => (
           <div key={name} role="columnheader" className="border-b border-r border-neutral-200 bg-neutral-50 px-1 py-2 text-center font-semibold text-neutral-500 sm:px-2">{name}</div>
         ))}
@@ -244,7 +244,7 @@ function CalendarEmptyState() {
           const inMonth = day.getMonth() === monthStart.getMonth()
           return (
             <div key={day.getTime()} role="gridcell" aria-label={day.toLocaleDateString()}
-              className={`min-h-20 border-b border-r border-neutral-200 p-1.5 sm:min-h-24 sm:p-2 ${inMonth ? 'bg-white' : 'bg-neutral-50 text-neutral-300'}`}>
+              className={`min-h-12 border-b border-r border-neutral-200 p-0.5 sm:min-h-24 sm:p-2 ${inMonth ? 'bg-white' : 'bg-neutral-50 text-neutral-300'}`}>
               <div className={`flex h-6 w-6 items-center justify-center rounded-full text-xs font-medium ${isSameCalendarDate(day, new Date()) ? 'bg-emerald-700 text-white' : inMonth ? 'text-neutral-700' : 'text-neutral-300'}`}>
                 {day.getDate()}
               </div>
@@ -515,31 +515,33 @@ function AvailabilityCalendar({ node, onUpdated }) {
         <span><i className="mr-1 inline-block h-2.5 w-2.5 rounded-sm bg-rose-500" />Booked / running</span>
       </div>
 
-      <div className="grid grid-cols-7 overflow-hidden rounded-lg border border-neutral-200" role="grid" aria-label="Monthly availability calendar">
-        {['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'].map((name) => (
-          <div key={name} role="columnheader" className="border-b border-r border-neutral-200 bg-neutral-50 px-1 py-2 text-center font-semibold text-neutral-500 sm:px-2">{name}</div>
-        ))}
-        {days.map((day) => {
-          const dayStart = day.getTime()
-          const dayEnd = nextLocalDayStart(day)
-          const openToday = availability.filter((w) => w.start < dayEnd && w.end > dayStart)
-          const bookedToday = bookings.filter((b) => b.start < dayEnd && b.end > dayStart)
-          const inMonth = day.getMonth() === monthStart.getMonth()
-          return (
-            <div key={dayStart} role="gridcell" aria-label={`${day.toLocaleDateString()}${openToday.length ? ', available' : ''}${bookedToday.length ? ', booked' : ''}`}
-              className={`min-h-20 border-b border-r border-neutral-200 p-1.5 sm:min-h-24 sm:p-2 ${inMonth ? 'bg-white' : 'bg-neutral-50 text-neutral-300'}`}>
-              <div className={`mb-1.5 flex h-6 w-6 items-center justify-center rounded-full text-xs font-medium ${isSameCalendarDate(day, new Date()) ? 'bg-emerald-700 text-white' : inMonth ? 'text-neutral-700' : 'text-neutral-300'}`}>
-                {day.getDate()}
+      <div className="max-w-full overflow-x-auto rounded-lg border border-neutral-200" tabIndex={0} role="region" aria-label="Scrollable calendar">
+        <div className="grid min-w-[34rem] grid-cols-7 sm:min-w-0" role="grid" aria-label="Monthly availability calendar">
+          {['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'].map((name) => (
+            <div key={name} role="columnheader" className="border-b border-r border-neutral-200 bg-neutral-50 px-1 py-2 text-center font-semibold text-neutral-500 sm:px-2">{name}</div>
+          ))}
+          {days.map((day) => {
+            const dayStart = day.getTime()
+            const dayEnd = nextLocalDayStart(day)
+            const openToday = availability.filter((w) => w.start < dayEnd && w.end > dayStart)
+            const bookedToday = bookings.filter((b) => b.start < dayEnd && b.end > dayStart)
+            const inMonth = day.getMonth() === monthStart.getMonth()
+            return (
+              <div key={dayStart} role="gridcell" aria-label={`${day.toLocaleDateString()}${openToday.length ? ', available' : ''}${bookedToday.length ? ', booked' : ''}`}
+                className={`min-h-20 border-b border-r border-neutral-200 p-1.5 sm:min-h-24 sm:p-2 ${inMonth ? 'bg-white' : 'bg-neutral-50 text-neutral-300'}`}>
+                <div className={`mb-1.5 flex h-6 w-6 items-center justify-center rounded-full text-xs font-medium ${isSameCalendarDate(day, new Date()) ? 'bg-emerald-700 text-white' : inMonth ? 'text-neutral-700' : 'text-neutral-300'}`}>
+                  {day.getDate()}
+                </div>
+                <div className="grid gap-1">
+                  {openToday.map((w) => <CalendarDayEvent key={`open-${w.start}-${w.end}`} event={w} dayStart={dayStart} dayEnd={dayEnd} kind="open" label="Provider window" />)}
+                  {bookedToday.map((b) => <CalendarDayEvent key={`booked-${b.reservation_id ?? `${b.start}-${b.end}`}`} event={b} dayStart={dayStart} dayEnd={dayEnd} kind={b.status === 'running' ? 'running' : 'booked'} label={b.status === 'running' ? 'Running' : 'Booked'} />)}
+                </div>
               </div>
-              <div className="grid gap-1">
-                {openToday.map((w) => <CalendarDayEvent key={`open-${w.start}-${w.end}`} event={w} dayStart={dayStart} dayEnd={dayEnd} kind="open" label="Provider window" />)}
-                {bookedToday.map((b) => <CalendarDayEvent key={`booked-${b.reservation_id ?? `${b.start}-${b.end}`}`} event={b} dayStart={dayStart} dayEnd={dayEnd} kind={b.status === 'running' ? 'running' : 'booked'} label={b.status === 'running' ? 'Running' : 'Booked'} />)}
-              </div>
-            </div>
-          )
-        })}
-      </div>
+            )
+          })}
+        </div>
 
+      </div>
       <div className="mt-3 grid gap-1.5">
         <strong className="text-neutral-600">Manage provider windows</strong>
         {availability.length === 0 ? <span className="text-neutral-500">No future windows set.</span> : availability.map((w) => {
@@ -571,7 +573,7 @@ function AvailabilityCalendar({ node, onUpdated }) {
 
       <form onSubmit={submit} className="mt-3 border-t border-neutral-200 pt-3">
         <p className="mb-1.5 font-medium text-neutral-600">Add a provider availability window:</p>
-        <div className="flex flex-wrap items-end gap-2">
+        <div className="grid gap-2 sm:flex sm:flex-wrap sm:items-end">
           <label className="flex flex-col gap-0.5"><span className="text-neutral-500">Start</span><input type="datetime-local" value={start} onChange={(e) => setStart(e.target.value)} className="rounded border border-neutral-300 px-1.5 py-1" /></label>
           <label className="flex flex-col gap-0.5"><span className="text-neutral-500">End</span><input type="datetime-local" value={end} onChange={(e) => setEnd(e.target.value)} className="rounded border border-neutral-300 px-1.5 py-1" /></label>
           <button disabled={busy} className="rounded bg-neutral-800 px-3 py-1.5 font-medium text-white hover:bg-neutral-900 disabled:opacity-50">{busy ? 'Adding…' : '+ Add window'}</button>
@@ -596,7 +598,7 @@ function CalendarDayEvent({ event, dayStart, dayEnd, kind, label }) {
   const title = `${label}: ${exactRange}${event.reservation_id ? ` · Reservation ${event.reservation_id}` : ''}`
   const shortTime = (date) => new Intl.DateTimeFormat('en', { hour: 'numeric', minute: '2-digit' }).format(date).replace(' AM', 'a').replace(' PM', 'p').replace(' ', '')
   const colors = { open: 'bg-emerald-100 text-emerald-800', booked: 'bg-rose-100 text-rose-800', running: 'bg-blue-100 text-blue-800' }
-  return <div title={title} aria-label={`${label}, ${exactRange}`} className={`truncate rounded px-1 py-0.5 text-[9px] font-medium sm:text-[10px] ${colors[kind]}`}>{label} <span className="hidden sm:inline">{start === dayStart && end === dayEnd ? 'All day' : shortTime(new Date(start)) + '–' + (end === dayEnd ? 'midnight' : shortTime(new Date(end)))}</span></div>
+  return <div title={title} aria-label={`${label}, ${exactRange}`} className={`rounded px-1 py-0.5 text-[10px] font-medium ${colors[kind]}`}>{label} <span className="block lg:inline">{start === dayStart && end === dayEnd ? 'All day' : shortTime(new Date(start)) + '–' + (end === dayEnd ? 'midnight' : shortTime(new Date(end)))}</span></div>
 }
 
 const MISMATCH_FIELD = {
@@ -789,7 +791,7 @@ function EnrollNodeForm({ onEnrolled }) {
         <p className="mb-1 text-xs font-medium text-neutral-600">
           Available for booking from / until (a node with no window is never bookable, no matter what else matches):
         </p>
-        <div className="grid grid-cols-2 gap-3">
+        <div className="grid gap-3 sm:grid-cols-2">
           <LabeledInput label="Start" type="datetime-local" value={availStart} onChange={setAvailStart} required />
           <LabeledInput label="End" type="datetime-local" value={availEnd} onChange={setAvailEnd} required />
         </div>

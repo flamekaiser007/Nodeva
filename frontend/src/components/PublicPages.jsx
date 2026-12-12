@@ -35,7 +35,7 @@ export function PublicPage({ title, children, narrow = false, hero }) {
       <header className="border-b border-[#dce6de] bg-white">
         <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-3 px-4 py-4 sm:px-8">
           <Brand />
-          <nav aria-label="Main navigation" className="flex flex-wrap items-center gap-x-4 gap-y-2 text-sm font-medium">
+          <nav aria-label="Main navigation" className="mobile-public-nav flex w-full flex-wrap items-center gap-x-4 gap-y-2 text-sm font-medium sm:w-auto">
             <PageLink href="/about" aria-current={title === 'About NODEVA' ? 'page' : undefined}>About</PageLink>
             <PageLink href="/how-it-works" aria-current={title === 'How it works' ? 'page' : undefined}>How it works</PageLink>
             <PageLink href="/faq" aria-current={title === 'Frequently asked questions' ? 'page' : undefined}>FAQ</PageLink>
@@ -43,7 +43,7 @@ export function PublicPage({ title, children, narrow = false, hero }) {
           </nav>
         </div>
       </header>
-      <main className={`mx-auto w-full flex-1 px-4 py-10 sm:py-14 ${narrow ? 'max-w-lg' : 'max-w-5xl'}`}>
+      <main className={`mx-auto w-full min-w-0 flex-1 px-4 py-6 sm:py-14 ${narrow ? 'max-w-lg' : 'max-w-5xl'}`}>
         {hero ?? <h1 className="mb-6 text-4xl font-semibold tracking-tight">{title}</h1>}
         {children}
       </main>
