@@ -13,13 +13,13 @@ const rentalSteps = [
 const questions = [
   { title: 'Do I need an account to browse?', description: 'You can browse machines and search availability without an account. Sign in when you are ready to reserve or share compute.' },
   { title: 'How do I know whether my job has GPU access?', description: 'Open your reservation’s job details to see whether the worker confirmed GPU attachment. Supported NVIDIA workers on Linux also report sampled peak GPU memory for the job.' },
-  { title: 'What do I need to share a machine?', description: 'The NODEVA Provider preview sets up the runtime for CPU jobs on compatible Macs. In Share Compute, open Enroll a node to see the app steps or expand Manual worker setup for Windows, Linux, and macOS.' },
+  { title: 'What do I need to share a machine?', description: 'The NODEVA Provider preview manages the runtime for CPU jobs on supported macOS, Windows, and Linux systems. In Share Compute, open Enroll a node to find the preview guide or use the manual worker instructions.' },
   { title: 'What kinds of jobs can I run?', description: 'NODEVA runs container jobs such as Python scripts, FFmpeg encoding, Blender rendering, and AI inference. Choose a template or use an allowed container image and command.' },
   { title: 'What if my preferred time is already booked?', description: 'When your search has no exact matches, Discover can suggest the next available slot that fits your hardware, budget, and booking duration.' },
   { title: 'How do I see the cost before booking?', description: 'Search results show the hourly rate and quoted total for the selected window. Review the quote before confirming payment.' },
   { title: 'Can I cancel a booking or running job?', description: 'Open My Compute to cancel an eligible booking or request that a running job stop. Cancellation can stay pending while the worker reconnects. Used compute time may still be charged.' },
   { title: 'Where do I find job output and errors?', description: 'In My Compute, open the reservation’s job and GPU details. Job logs show output and errors when the worker has reported them.' },
-  { title: 'Which computers can share CPU or GPU compute?', description: 'macOS, Windows, and Linux machines can share CPU capacity with the manual worker and a working Linux-container runtime. GPU sharing requires a Linux worker with a supported GPU runtime. The macOS desktop preview shares CPU capacity for Linux ARM64 containers.' },
+  { title: 'Which computers can share CPU or GPU compute?', description: 'Windows, Linux, and macOS provider previews support CPU jobs with container images that match the guest’s CPU architecture. GPU sharing requires a Linux worker with a supported GPU runtime.' },
   { title: 'Why is my machine missing from Discover?', description: 'Check Share Compute for worker connectivity, Docker readiness, rentable capacity, and an open booking window. Search results also depend on the renter’s hardware and budget filters.' },
 ]
 

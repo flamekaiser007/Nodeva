@@ -5,6 +5,10 @@ export PATH="$HOME/.local/bin:/usr/bin:/bin"
 
 case "$1" in
   install)
+    if sudo systemctl is-active --quiet nodeva-worker; then
+      echo 'Stop sharing before updating the worker runtime.' >&2
+      exit 1
+    fi
     umask 077
     mkdir -p .nodeva .local/bin
     cat > .local/bin/docker <<'WRAPPER'
@@ -17,12 +21,14 @@ WRAPPER
     python3 -m zipfile -e .nodeva/worker.whl.zip "$wheels"
     python3 -m venv .nodeva/venv
     .nodeva/venv/bin/pip --disable-pip-version-check install --no-index --find-links "$wheels" --upgrade "$wheels"/nodeva_worker-*.whl
+    docker image inspect alpine:3.20 >/dev/null 2>&1 || docker pull alpine:3.20
     ;;
   identity)
     exec .nodeva/venv/bin/nodeva-identity
     ;;
   start)
-    [[ "$2" =~ ^[0-9a-fA-F-]{36}$ && "$3" =~ ^[1-9][0-9]{0,9}$ ]]
+    [[ "$2" =~ ^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$ &&
+       "$3" =~ ^[1-9][0-9]{0,9}$ && "$3" -le 2147483647 ]]
     if sudo systemctl is-active --quiet nodeva-worker; then
       echo "Stop the current worker before starting it again." >&2
       exit 1

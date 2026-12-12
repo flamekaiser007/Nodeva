@@ -144,14 +144,12 @@ the machine you enrolled, then check the connection and run the container test.
 If you open a new terminal on macOS or Linux, activate the same environment
 before running the worker command.
 
-### Optional desktop preview for macOS
+### Managed provider previews
 
-The [NODEVA Provider preview](../worker/macos/README.md) requires macOS 14 or
-newer and an Apple M-series chip. For CPU sharing, it manages Python and the
-container runtime inside its Linux VM. Open the app, click **Set up and copy
-public identity**, and paste the result into **Share Compute**. After you
-enroll, enter the Node ID and hourly price from **Worker identity and controls**
-into the app and click **Start sharing**.
+The [NODEVA Provider packages](../worker/provider/README.md) provision Python
+and the job runtime for CPU sharing on supported versions of macOS, Windows,
+and Linux. The package guide lists host requirements, installation steps, and
+build commands for each platform.
 
 ## Other platforms
 

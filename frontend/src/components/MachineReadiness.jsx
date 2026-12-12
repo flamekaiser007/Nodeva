@@ -8,7 +8,7 @@ const messages = {
   readiness_unavailable: 'Wait for the updated worker to report that Docker is reachable.',
   readiness_request_timeout: 'The worker did not acknowledge the test. Try again after it reconnects.',
   docker_capacity_unavailable: 'Docker did not report enough CPU or RAM to start the test.',
-  test_image_missing: 'The worker needs the alpine:3.20 image for this test. For NODEVA Provider, see the Mac preview setup guide. For a manual worker, run docker pull alpine:3.20 on the provider machine.',
+  test_image_missing: 'The worker needs the alpine:3.20 image for this test. In NODEVA Provider, stop sharing and run setup again. For a manual worker, run docker pull alpine:3.20 on the provider machine.',
   container_test_failed: 'The test container failed. Check Docker and the worker logs.',
 }
 

@@ -742,16 +742,16 @@ function EnrollNodeForm({ onEnrolled }) {
 
   return (
     <form onSubmit={submit} className="grid gap-3 rounded-lg border border-neutral-200 bg-white p-4">
-      <section aria-labelledby="provider-mac-setup" className="rounded-xl border border-[#dbe5df] bg-[#f3f8f4] p-4 text-sm text-[#284b3c]">
-        <h3 id="provider-mac-setup" className="font-semibold text-[#153c32]">Use the NODEVA Provider app</h3>
-        <p className="mt-1">The app sets up its runtime for you. You don’t need to install Python or Docker Desktop separately. The CPU-sharing preview is available for Macs with an Apple M-series chip running macOS 14 or newer.</p>
+      <section aria-labelledby="provider-app-setup" className="rounded-xl border border-[#dbe5df] bg-[#f3f8f4] p-4 text-sm text-[#284b3c]">
+        <h3 id="provider-app-setup" className="font-semibold text-[#153c32]">Use the NODEVA Provider app</h3>
+        <p className="mt-1">The CPU-sharing preview manages Python and the container engine for you. See the setup guide for macOS, Windows, and Linux preview builds and system requirements.</p>
         <ol className="mt-2 list-decimal space-y-1 pl-5">
-          <li>Open the app on the Mac you’re sharing and click <strong>Set up and copy public identity</strong>.</li>
+          <li>Open the app or launcher on the computer you’re sharing. Choose the setup option and copy its public identity.</li>
           <li>Paste the copied identity below, set the hourly price and availability, and enroll the machine.</li>
           <li>Open <strong>Worker identity and controls</strong> on the machine’s card. Enter its Node ID and price in paise per hour in the app, then click <strong>Start sharing</strong>.</li>
         </ol>
-        <a href="https://github.com/flamekaiser007/Nodeva/blob/codex/public-deployment/worker/macos/README.md"
-          className="mt-2 inline-block font-semibold text-[#245943] underline underline-offset-2">Read the Mac preview setup guide</a>
+        <a href="https://github.com/flamekaiser007/Nodeva/blob/codex/public-deployment/worker/provider/README.md"
+          className="mt-2 inline-block font-semibold text-[#245943] underline underline-offset-2">Read the provider preview setup guide</a>
       </section>
       <details className="rounded-xl border border-[#dbe5df] p-3 text-sm text-neutral-600">
         <summary className="cursor-pointer font-semibold text-[#153c32]">Manual worker setup for Windows, Linux, and macOS</summary>

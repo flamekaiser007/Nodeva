@@ -1,0 +1,49 @@
+# NODEVA Provider previews
+
+Choose the package for the machine you want to share. The launcher provisions
+Python and Docker Engine inside its managed Linux environment. It does not use
+a host Python installation or Docker Desktop. Internet access is required for
+the first setup and container image downloads.
+
+| Host | Package | Requirements |
+| --- | --- | --- |
+| macOS | `NODEVA-Provider-macOS-arm64.zip` or `NODEVA-Provider-macOS-x86_64.zip` | macOS 14 or newer on Apple M-series or Intel |
+| Windows | `NODEVA-Provider-Windows-x64.zip` | Windows 11 on 64-bit Intel or AMD with virtualization enabled. The launcher can request administrator approval to enable WSL 2 and Windows may need a restart. |
+| Linux | `NODEVA-Provider-Linux-x86_64.tar.gz` | 64-bit Intel or AMD. The launcher can install QEMU and OpenSSH with approval on Ubuntu and Debian. Other distributions need equivalent virtualization tools. |
+
+1. Extract the package. Open **NODEVA Provider.app** on macOS, run
+   **Start-NODEVA.cmd** on Windows, or run `./NODEVA-Provider` in a terminal
+   from the extracted folder on Linux.
+2. Choose the runtime setup option. Copy the public identity into
+   **Share Compute → Enroll a node** on the NODEVA website. Set an hourly
+   rate and availability.
+3. Open **Worker identity and controls** on the machine’s card to find
+   the Node ID and hourly price in paise. Enter those values in the
+   launcher and choose **Start sharing**.
+4. Confirm connectivity and run the container test in **My Machines**.
+   Choose **Stop sharing** when you want to shut down the managed
+   environment. Wait for active jobs to finish first.
+
+These packages are CPU-only previews. Use container images matching the
+Linux guest architecture. macOS and Linux use a dedicated VM with host
+folders, SSH agent forwarding, and automatic port forwarding disabled.
+Windows uses a dedicated WSL 2 distribution with Windows drive automount
+and Windows executable interoperability disabled. WSL distributions
+share the WSL kernel and the Windows host controls WSL resource limits.
+
+## Build preview archives
+
+Build tooling needs Python with pip and a Bash shell. Run
+`bash worker/provider/build-windows.sh` or
+`bash worker/provider/build-linux.sh` to produce archives in
+`worker/provider/dist`. On macOS, run `bash worker/macos/build.sh`.
+Set `NODEVA_MAC_ARCH=x86_64` to cross-build the Intel app from an Apple
+M-series build host. See the [macOS notes](../macos/README.md) for signing.
+
+Run enrollment, the readiness test, and stop and restart on the target
+platform before distributing a build. Windows, Linux, and Intel macOS
+packages are previews pending end-to-end tests on their target hosts.
+Public distribution of macOS
+packages requires Developer ID signing and notarization. The Windows
+preview uses an unsigned PowerShell script. Organization execution
+policies may require an administrator-signed package.

@@ -1,7 +1,13 @@
 #!/bin/bash
 set -euo pipefail
 resources="$(cd "$(dirname "$0")" && pwd)"
-export LIMA_HOME="${NODEVA_MAC_STATE_DIR:-$HOME/.nodeva-mac}"
+driver=vz
+default_state="$HOME/.nodeva-mac"
+if [[ "$(uname -s)" == Linux ]]; then
+  driver=qemu
+  default_state="$HOME/.nodeva-linux"
+fi
+export LIMA_HOME="${NODEVA_PROVIDER_STATE_DIR:-${NODEVA_MAC_STATE_DIR:-$default_state}}"
 export XDG_CACHE_HOME="$LIMA_HOME/cache"
 lima="$resources/lima/bin/limactl"
 instance="nodeva-runtime"
@@ -22,7 +28,11 @@ start_vm() {
   if [[ -f "$LIMA_HOME/$instance/lima.yaml" ]]; then
     "$lima" start --tty=false "$instance" >&2
   else
-    "$lima" start --tty=false --name="$instance" "$resources/nodeva-runtime.yaml" >&2
+    if [[ "$driver" == qemu ]]; then
+      "$lima" start --tty=false --name="$instance" --vm-type=qemu --set '.networkOpts.hostLoopback=null' "$resources/nodeva-runtime.yaml" >&2
+    else
+      "$lima" start --tty=false --name="$instance" "$resources/nodeva-runtime.yaml" >&2
+    fi
   fi
 }
 case "${1:-}" in

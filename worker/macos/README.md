@@ -1,6 +1,6 @@
 # NODEVA Provider desktop preview for macOS
 
-Requires an Apple M-series Mac, macOS 14 or newer, and internet access for first setup and container pulls.
+Requires an Intel or Apple M-series Mac, macOS 14 or newer, and internet access for first setup and container pulls.
 The app includes Lima and the NODEVA worker package. It provisions Python and
 Docker Engine inside a dedicated Linux virtual machine. Providers do not need
 a host Python, Docker Desktop, Homebrew, or a NODEVA checkout.
@@ -20,7 +20,7 @@ a host Python, Docker Desktop, Homebrew, or a NODEVA checkout.
    The worker continues running if you close the app. Keep the Mac awake and
    connected during bookings.
 
-The app offers CPU compute for Linux ARM64 container images. The VM keeps a
+The app offers CPU compute for Linux container images matching the Mac’s CPU architecture. The VM keeps a
 separate identity and reservation ledger under its own disk in
 `~/.nodeva-mac`. Host directories and SSH credentials are not mounted into
 the VM. Container limits and isolation use the existing NODEVA executor.
@@ -43,8 +43,9 @@ LIMA_HOME="$HOME/.nodeva-mac" \
 
 ## Build
 
-On an Apple M-series build Mac with Swift command line tools and Python 3.11+
+On a build Mac with Swift command line tools and Python 3.11+
 with pip, run `bash worker/macos/build.sh` from the repository root. The output
-is `worker/macos/dist/NODEVA-Provider-macOS-arm64.zip`. By default the build
+is `worker/macos/dist/NODEVA-Provider-macOS-<arch>.zip`. Set
+`NODEVA_MAC_ARCH=x86_64` to cross-build for Intel. By default the build
 is ad-hoc signed for local testing. Public distribution requires Developer ID
 signing and notarization. Set `NODEVA_SIGN_IDENTITY` for the app signature.
