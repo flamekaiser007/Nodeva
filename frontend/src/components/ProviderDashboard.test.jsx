@@ -427,13 +427,15 @@ test('app setup appears first and manual commands are collapsed by default', asy
   expect(screen.getByText('Python 3.11 or newer with pip')).toBeVisible()
   expect(screen.getByText('Git')).toBeVisible()
   expect(screen.getByText(/Docker Desktop for your Mac/)).toBeVisible()
+  expect(screen.getByRole('link', { name: 'Download Docker Desktop for Apple chip' })).toHaveAttribute('href', 'https://desktop.docker.com/mac/main/arm64/Docker.dmg')
+  expect(screen.getByRole('link', { name: 'Download Docker Desktop for Intel chip' })).toHaveAttribute('href', 'https://desktop.docker.com/mac/main/amd64/Docker.dmg')
   fireEvent.click(manualSetup)
   expect(manualSetup.closest('details')).toHaveAttribute('open')
 
   expect(screen.getByText(/python3 -m pip install .*nodeva-worker/)).toBeInTheDocument()
   // The things a provider should never have to do to list a machine.
   expect(screen.queryByText(/git clone/)).not.toBeInTheDocument()
-  expect(screen.queryByText(/venv/)).not.toBeInTheDocument()
+  expect(screen.getByText(/^python3\.13 -m venv/)).not.toBeVisible()
   expect(screen.queryByText(/sys\.path/)).not.toBeInTheDocument()
 })
 
@@ -468,6 +470,9 @@ test('the enrollment copy icons copy the full command for the selected platform'
   api.providerDashboard.mockResolvedValue(dashboardWithNoNodes())
   render(<ProviderDashboard />)
   await user.click(await screen.findByRole('button', { name: /enroll a node/i }))
+  await user.click(screen.getByText('Install with Homebrew'))
+  await user.click(screen.getByRole('button', { name: 'Copy Homebrew install commands' }))
+  expect(await navigator.clipboard.readText()).toBe('brew install python@3.13 git\nbrew install --cask docker-desktop')
   await user.click(screen.getByText(/Manual worker setup for Windows/))
   await user.click(screen.getAllByRole('button', { name: /^Windows$/ })[0])
   const [copyInstall, copyIdentity] = screen.getAllByRole('button', { name: 'Copy command' })

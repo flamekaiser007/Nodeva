@@ -774,7 +774,23 @@ function EnrollNodeForm({ onEnrolled }) {
           <li>Git</li>
           <li>Docker Desktop for your Mac’s chip. Open it and wait for Docker to start.</li>
         </ul>
-        <p className="mt-2 text-xs">Open the manual worker setup below, then use the macOS / Linux commands in Terminal.</p>
+        <details className="mt-3 rounded-lg border border-[#dbe5df] p-3">
+          <summary className="cursor-pointer font-semibold text-[#153c32]">Install with Homebrew</summary>
+          <div className="mt-2 grid gap-2">
+            <p>Install <a href="https://brew.sh/" className="font-medium underline">Homebrew</a> if you need it. Then run these commands in Terminal.</p>
+            <CommandSnippet command={'brew install python@3.13 git\nbrew install --cask docker-desktop'} copyLabel="Copy Homebrew install commands" />
+            <p className="text-xs">If you’re using a Docker installer below, skip the second command. Before installing the worker, create and activate a Python environment in the same Terminal.</p>
+            <CommandSnippet command={'python3.13 -m venv "$HOME/.nodeva-venv"\nsource "$HOME/.nodeva-venv/bin/activate"'} copyLabel="Copy Python environment commands" />
+          </div>
+        </details>
+        <p className="mt-3 font-semibold text-[#153c32]">Download Docker Desktop</p>
+        <div className="mt-2 flex flex-wrap gap-2">
+          <a href="https://desktop.docker.com/mac/main/arm64/Docker.dmg" aria-label="Download Docker Desktop for Apple chip"
+            className="rounded-lg border border-[#baccbf] px-3 py-2 font-medium text-[#153c32] hover:bg-emerald-50">Apple chip (.dmg)</a>
+          <a href="https://desktop.docker.com/mac/main/amd64/Docker.dmg" aria-label="Download Docker Desktop for Intel chip"
+            className="rounded-lg border border-[#baccbf] px-3 py-2 font-medium text-[#153c32] hover:bg-emerald-50">Intel chip (.dmg)</a>
+        </div>
+        <p className="mt-2 text-xs">Open Docker Desktop and wait for <code>docker info</code> to show a Server section. Then open the manual worker setup below and run the macOS / Linux commands in Terminal.</p>
       </section>
       <details className="rounded-xl border border-[#dbe5df] p-3 text-sm text-neutral-600">
         <summary className="cursor-pointer font-semibold text-[#153c32]">Manual worker setup for Windows, Linux, and macOS</summary>
@@ -864,6 +880,24 @@ function defaultIsWindows() {
 
 function PlatformSnippet({ unix, windows, isWindows, setIsWindows }) {
   const command = isWindows ? windows : unix
+  return (
+    <div className="grid min-w-0 gap-1">
+      <div className="flex gap-1 text-xs">
+        <button type="button" onClick={() => setIsWindows(false)}
+          className={`rounded px-2 py-0.5 ${!isWindows ? 'bg-neutral-800 text-white' : 'bg-neutral-200 text-neutral-600'}`}>
+          macOS / Linux
+        </button>
+        <button type="button" onClick={() => setIsWindows(true)}
+          className={`rounded px-2 py-0.5 ${isWindows ? 'bg-neutral-800 text-white' : 'bg-neutral-200 text-neutral-600'}`}>
+          Windows
+        </button>
+      </div>
+      <CommandSnippet command={command} />
+    </div>
+  )
+}
+
+function CommandSnippet({ command, copyLabel = 'Copy command' }) {
   const codeRef = useRef(null)
   const [copyStatus, setCopyStatus] = useState(null)
 
@@ -902,19 +936,9 @@ function PlatformSnippet({ unix, windows, isWindows, setIsWindows }) {
 
   return (
     <div className="grid min-w-0 gap-1">
-      <div className="flex gap-1 text-xs">
-        <button type="button" onClick={() => setIsWindows(false)}
-          className={`rounded px-2 py-0.5 ${!isWindows ? 'bg-neutral-800 text-white' : 'bg-neutral-200 text-neutral-600'}`}>
-          macOS / Linux
-        </button>
-        <button type="button" onClick={() => setIsWindows(true)}
-          className={`rounded px-2 py-0.5 ${isWindows ? 'bg-neutral-800 text-white' : 'bg-neutral-200 text-neutral-600'}`}>
-          Windows
-        </button>
-      </div>
       <div className="flex min-w-0 items-center gap-2 rounded bg-neutral-900 px-2 text-neutral-100">
         <pre className="min-w-0 flex-1 overflow-x-auto py-2 text-xs"><code ref={codeRef}>{command}</code></pre>
-        <button type="button" aria-label="Copy command" title="Copy command" onClick={copyCommand}
+        <button type="button" aria-label={copyLabel} title={copyLabel} onClick={copyCommand}
           className="grid size-8 shrink-0 place-items-center rounded hover:bg-neutral-700 focus-visible:outline-emerald-300">
           <svg aria-hidden="true" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.5" className="size-4">
             <rect x="6.5" y="6.5" width="10.5" height="10.5" rx="2" />

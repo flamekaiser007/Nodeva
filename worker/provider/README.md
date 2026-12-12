@@ -38,7 +38,16 @@ with pip, Git, and a compatible Docker Desktop build for your macOS version
 and chip. Open Docker Desktop and wait for it to start. This setup shares CPU
 compute.
 
-In Terminal, create a virtual environment and install the worker:
+If you use [Homebrew](https://brew.sh/), install the prerequisites from Terminal:
+
+```sh
+brew install python@3.13 git
+brew install --cask docker-desktop
+```
+
+You can also install Docker Desktop directly using the [Apple chip installer](https://desktop.docker.com/mac/main/arm64/Docker.dmg) or the [Intel installer](https://desktop.docker.com/mac/main/amd64/Docker.dmg). Open Docker Desktop and check that `docker info` shows a Server section before continuing.
+
+In Terminal, create a virtual environment and install the worker. If you used the Homebrew commands above, use `python3.13` in the first command.
 
 ```sh
 python3 -m venv "$HOME/.nodeva-venv"
