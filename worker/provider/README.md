@@ -1,5 +1,7 @@
 # NODEVA Provider previews
 
+Download the packages from the [NODEVA Provider preview release](https://github.com/flamekaiser007/Nodeva/releases/tag/provider-preview-v0.1.0).
+
 Choose the package for the machine you want to share. The launcher provisions
 Python and Docker Engine inside its managed Linux environment. It does not use
 a host Python installation or Docker Desktop. Internet access is required for

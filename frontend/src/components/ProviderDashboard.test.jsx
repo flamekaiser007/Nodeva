@@ -419,6 +419,12 @@ test('app setup appears first and manual commands are collapsed by default', asy
   const manualSetup = screen.getByText(/Manual worker setup for Windows/)
   expect(manualSetup.closest('details')).not.toHaveAttribute('open')
   expect(screen.getByRole('heading', { name: 'Use the NODEVA Provider app' })).toBeVisible()
+  expect(screen.getAllByRole('link', { name: /Download NODEVA Provider for/ }).map((link) => link.href.split('/').at(-1))).toEqual([
+    'NODEVA-Provider-Windows-x64.zip',
+    'NODEVA-Provider-Linux-x86_64.tar.gz',
+    'NODEVA-Provider-macOS-arm64.zip',
+    'NODEVA-Provider-macOS-x86_64.zip',
+  ])
   fireEvent.click(manualSetup)
   expect(manualSetup.closest('details')).toHaveAttribute('open')
 
