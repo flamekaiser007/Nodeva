@@ -20,6 +20,9 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
+      - name: Grant the test account access to KVM
+        run: |
+          if [ -c /dev/kvm ]; then sudo setfacl -m "u:$(id -un):rw" /dev/kvm; fi
       - name: Build and exercise the Linux preview
         shell: bash
         run: |
@@ -28,7 +31,7 @@ jobs:
           tar -xzf worker/provider/dist/NODEVA-Provider-Linux-x86_64.tar.gz -C "$RUNNER_TEMP"
           export NODEVA_PROVIDER_STATE_DIR="$RUNNER_TEMP/nodeva-vm"
           app="$RUNNER_TEMP/NODEVA-Provider/NODEVA-Provider"
-          trap '"$app" stop' EXIT
+          trap 'status=$?; if (( status )); then tail -60 "$NODEVA_PROVIDER_STATE_DIR/nodeva-runtime/ha.stderr.log" 2>/dev/null || true; fi; "$app" stop' EXIT
           "$app" prepare <<< y > "$RUNNER_TEMP/identity.json"
           python -c 'import json,sys; x=json.load(open(sys.argv[1])); assert len(x["public_key_hex"]) == 64 and x["cpu_cores"] > 0 and x["ram_gb"] > 0' "$RUNNER_TEMP/identity.json"
           "$app" smoke
@@ -53,7 +56,7 @@ jobs:
           codesign --verify --deep --strict "$app"
           export NODEVA_PROVIDER_STATE_DIR="$RUNNER_TEMP/nodeva-vm"
           runtime="$app/Contents/Resources/runtime.sh"
-          trap 'bash "$runtime" stop' EXIT
+          trap 'status=$?; if (( status )); then tail -60 "$NODEVA_PROVIDER_STATE_DIR/nodeva-runtime/ha.stderr.log" 2>/dev/null || true; fi; bash "$runtime" stop' EXIT
           bash "$runtime" prepare > "$RUNNER_TEMP/identity.json"
           python -c 'import json,sys; x=json.load(open(sys.argv[1])); assert len(x["public_key_hex"]) == 64 and x["cpu_cores"] > 0 and x["ram_gb"] > 0' "$RUNNER_TEMP/identity.json"
           bash "$runtime" smoke

@@ -28,7 +28,11 @@ function Copy-ToGuest {
     param([string]$Source, [string]$Target)
     # Transfer bytes through stdin without mounting Windows volumes. Use
     # base64 because Windows PowerShell pipelines are text-based.
-    $bytes = [IO.File]::ReadAllBytes($Source)
+    if ($Source.EndsWith('.sh', [StringComparison]::OrdinalIgnoreCase)) {
+        $bytes = [Text.Encoding]::UTF8.GetBytes(([IO.File]::ReadAllText($Source) -replace "`r`n", "`n"))
+    } else {
+        $bytes = [IO.File]::ReadAllBytes($Source)
+    }
     [Convert]::ToBase64String($bytes, [Base64FormattingOptions]::InsertLineBreaks) |
         & $Wsl --distribution $Distro --user root --cd / --exec /bin/bash -c ('base64 -di > ' + $Target)
     if ($LASTEXITCODE -ne 0) { throw 'Could not copy the provider files into WSL.' }
