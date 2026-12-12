@@ -110,49 +110,48 @@ approved `repository@sha256:...` references. The API then rejects mutable tags.
 
 ## For providers: running a worker against the deployed backend
 
-On Apple Silicon Macs running macOS 14 or newer, the [NODEVA Provider preview](../worker/macos/README.md)
-sets up CPU sharing with its own Linux VM. Open the app, select **Set up and
-copy public identity**, and paste the identity into **Share Compute**. After
-enrolling, open **Worker identity and controls** on the machine’s card for its
-Node ID and hourly price in paise. Enter those in the app and select **Start sharing**.
+Use the setup for the computer you're sharing.
 
-### Manual worker setup
+| System | Manual worker prerequisites |
+| --- | --- |
+| macOS | Python 3.11+, Git, and Docker Desktop running Linux containers for CPU jobs |
+| Windows | Python 3.11+, Git, and Docker Desktop in Linux-container mode |
+| Linux | Python 3.11+, Git, and a running Docker Engine accessible to the worker account |
 
-The worker is a pip package, so a provider needs neither this repository
-nor a checkout of it:
+### Enroll and start the worker
 
-```bash
-pip install "nodeva-worker @ git+https://github.com/flamekaiser007/Nodeva.git#subdirectory=worker"
+Install the worker and get its public identity. On macOS or Linux, run:
 
-nodeva-identity          # prints the JSON to paste into the enrollment form
-nodeva-worker \
-  --node-id <the node_id from your dashboard> \
-  --price-paise-hr <your price> \
-  --url wss://nodeva-backend-xxxx.onrender.com/worker
+```sh
+python3 -m venv ~/.nodeva/worker-env
+source ~/.nodeva/worker-env/bin/activate
+python3 -m pip install "nodeva-worker @ git+https://github.com/flamekaiser007/Nodeva.git#subdirectory=worker"
+nodeva-identity
 ```
 
-Publishing `worker/` to PyPI shortens the first line to `pip install
-nodeva-worker` and changes nothing else. Until then the git URL is the
-honest form: printing the short one would fail for every provider, and
-would invite someone else to register the unclaimed name and serve them a
-different package entirely.
+On Windows, run this in PowerShell:
 
-`--url` defaults to a LOCAL dev backend, which is the single easiest thing
-to get wrong here: omit it against a deployed platform and the worker
-connects to localhost instead, whose database has never heard of that
-node_id, and the handshake is refused (`does not recognise node ...`). Set
-it once instead of remembering the flag every run:
-
-```bash
-export NODEVA_URL=wss://nodeva-backend-xxxx.onrender.com/worker
+```powershell
+py -3 -m pip install "nodeva-worker @ git+https://github.com/flamekaiser007/Nodeva.git#subdirectory=worker"
+nodeva-identity
 ```
 
-An explicit `--url` still overrides it, so a provider can point a worker at
-a local backend for testing without unsetting anything.
+Paste the output into **Share Compute → Enroll a node**. Set the hourly rate
+and availability, then enroll. In **My Machines**, copy the manual worker
+command from the machine's card. The command includes its Node ID, hourly
+price in paise, and the correct WebSocket URL for this deployment. Run it on
+the machine you enrolled, then check the connection and run the container test.
+If you open a new terminal on macOS or Linux, activate the same environment
+before running the worker command.
 
-(`wss://`, not `ws://` -- Render terminates TLS for you, and the browser's
-own WebSocket connection to `/worker` needs to match the page's own
-`https://` origin's security level.)
+### Optional desktop preview for macOS
+
+The [NODEVA Provider preview](../worker/macos/README.md) requires macOS 14 or
+newer and an Apple M-series chip. For CPU sharing, it manages Python and the
+container runtime inside its Linux VM. Open the app, click **Set up and copy
+public identity**, and paste the result into **Share Compute**. After you
+enroll, enter the Node ID and hourly price from **Worker identity and controls**
+into the app and click **Start sharing**.
 
 ## Other platforms
 

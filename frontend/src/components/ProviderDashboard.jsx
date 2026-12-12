@@ -742,9 +742,17 @@ function EnrollNodeForm({ onEnrolled }) {
 
   return (
     <form onSubmit={submit} className="grid gap-3 rounded-lg border border-neutral-200 bg-white p-4">
+      <section aria-labelledby="provider-setup" className="space-y-2 text-sm text-neutral-600">
+        <h3 id="provider-setup" className="font-semibold text-[#153c32]">Set up the machine you want to share</h3>
+        <ul className="list-disc space-y-1 pl-5">
+          <li><strong>Windows.</strong> Install Python 3.11+ and start Docker Desktop in Linux-container mode. Use the Windows commands below in PowerShell.</li>
+          <li><strong>Linux.</strong> Install Python 3.11+ and start Docker Engine. Run the worker from an account that can access Docker.</li>
+          <li><strong>macOS.</strong> For manual CPU sharing, install Python 3.11+ and start Docker Desktop. Compatible Macs can also use the desktop preview below.</li>
+        </ul>
+      </section>
       <section aria-labelledby="provider-mac-setup" className="rounded-xl border border-[#dbe5df] bg-[#f3f8f4] p-4 text-sm text-[#284b3c]">
-        <h3 id="provider-mac-setup" className="font-semibold text-[#153c32]">Apple Silicon Mac</h3>
-        <p className="mt-1">The NODEVA Provider preview supports CPU sharing on macOS 14 or newer. The app sets up Python and Docker Engine in its own Linux VM.</p>
+        <h3 id="provider-mac-setup" className="font-semibold text-[#153c32]">Optional desktop preview for macOS</h3>
+        <p className="mt-1">The preview requires macOS 14 or newer and a Mac with an Apple M-series chip. It supports CPU jobs and sets up Python and Docker Engine in its own Linux VM.</p>
         <ol className="mt-2 list-decimal space-y-1 pl-5">
           <li>Open the app on the Mac you’re sharing and click <strong>Set up and copy public identity</strong>.</li>
           <li>Paste the copied identity below, set the hourly price and availability, and enroll the machine.</li>
@@ -754,7 +762,7 @@ function EnrollNodeForm({ onEnrolled }) {
           className="mt-2 inline-block font-semibold text-[#245943] underline underline-offset-2">Read the Mac preview setup guide</a>
       </section>
       <p className="text-xs text-neutral-600">
-        <strong>Manual worker setup.</strong> On the machine you’re sharing, install Python 3.11+ and Docker, then install the worker:
+        <strong>Manual worker commands.</strong> Install Git as well. Use a Python virtual environment if your OS manages system Python packages. Run the commands on the machine you’re sharing.
       </p>
       {/* Installs straight from the repository rather than `pip install
           nodeva-worker`, because that name is not on PyPI yet -- printing the
@@ -763,8 +771,8 @@ function EnrollNodeForm({ onEnrolled }) {
           to the short form the day worker/ is published; nothing else about
           these instructions changes. */}
       <PlatformSnippet isWindows={isWindows} setIsWindows={setIsWindows}
-        unix={`pip3 install "nodeva-worker @ git+https://github.com/flamekaiser007/Nodeva.git#subdirectory=worker"`}
-        windows={`pip install "nodeva-worker @ git+https://github.com/flamekaiser007/Nodeva.git#subdirectory=worker"`}
+        unix={`python3 -m pip install "nodeva-worker @ git+https://github.com/flamekaiser007/Nodeva.git#subdirectory=worker"`}
+        windows={`py -3 -m pip install "nodeva-worker @ git+https://github.com/flamekaiser007/Nodeva.git#subdirectory=worker"`}
       />
       <p className="text-xs text-neutral-500">
         Start Docker, then run this and paste its output below (the worker generates and
@@ -791,8 +799,7 @@ function EnrollNodeForm({ onEnrolled }) {
         <p className="text-xs text-amber-700">
           No supported GPU runtime was detected. You can still list this
           machine as CPU-only. GPU sharing requires a Linux host
-          with a supported NVIDIA, AMD ROCm, or discrete Intel GPU runtime;
-          the NODEVA Provider app on Apple Silicon offers CPU sharing.
+          with a supported NVIDIA, AMD ROCm, or discrete Intel GPU runtime.
         </p>
       )}
       <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">

@@ -417,7 +417,7 @@ test('setup is a pip install, not a repo clone', async () => {
   render(<ProviderDashboard />)
   fireEvent.click(await screen.findByRole('button', { name: /enroll a node/i }))
 
-  expect(screen.getByText(/pip3? install .*nodeva-worker/)).toBeInTheDocument()
+  expect(screen.getByText(/python3 -m pip install .*nodeva-worker/)).toBeInTheDocument()
   // The things a provider should never have to do to list a machine.
   expect(screen.queryByText(/git clone/)).not.toBeInTheDocument()
   expect(screen.queryByText(/venv/)).not.toBeInTheDocument()
@@ -442,10 +442,10 @@ test('the install command is spelled for the chosen platform', async () => {
   render(<ProviderDashboard />)
   fireEvent.click(await screen.findByRole('button', { name: /enroll a node/i }))
 
-  expect(screen.getByText(/^pip3 install /)).toBeInTheDocument()
+  expect(screen.getByText(/^python3 -m pip install /)).toBeInTheDocument()
 
   fireEvent.click(screen.getAllByRole('button', { name: /^Windows$/ })[0])
-  expect(screen.getByText(/^pip install /)).toBeInTheDocument()
+  expect(screen.getByText(/^py -3 -m pip install /)).toBeInTheDocument()
 })
 
 test('the enrollment copy icons copy the full command for the selected platform', async () => {
@@ -456,7 +456,7 @@ test('the enrollment copy icons copy the full command for the selected platform'
   await user.click(screen.getAllByRole('button', { name: /^Windows$/ })[0])
   const [copyInstall, copyIdentity] = screen.getAllByRole('button', { name: 'Copy command' })
   await user.click(copyInstall)
-  expect(await navigator.clipboard.readText()).toBe(screen.getByText(/^pip install /).textContent)
+  expect(await navigator.clipboard.readText()).toBe(screen.getByText(/^py -3 -m pip install /).textContent)
   await user.click(copyIdentity)
   expect(await navigator.clipboard.readText()).toBe('nodeva-identity')
 })
@@ -487,11 +487,11 @@ test('one platform choice applies to every snippet in the enroll form', async ()
   render(<ProviderDashboard />)
   fireEvent.click(await screen.findByRole('button', { name: /enroll a node/i }))
 
-  expect(screen.getByText(/^pip3 install /)).toBeInTheDocument()
+  expect(screen.getByText(/^python3 -m pip install /)).toBeInTheDocument()
   fireEvent.click(screen.getAllByRole('button', { name: /^Windows$/ })[0])
 
-  expect(screen.getByText(/^pip install /)).toBeInTheDocument()
-  expect(screen.queryByText(/^pip3 install /)).not.toBeInTheDocument()
+  expect(screen.getByText(/^py -3 -m pip install /)).toBeInTheDocument()
+  expect(screen.queryByText(/^python3 -m pip install /)).not.toBeInTheDocument()
 })
 
 test('the calendar shows the reservation end to the minute on its final day', async () => {
