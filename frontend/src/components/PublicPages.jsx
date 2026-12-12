@@ -13,7 +13,7 @@ const rentalSteps = [
 const questions = [
   { title: 'Do I need an account to browse?', description: 'You can browse machines and search availability without an account. Sign in when you are ready to reserve or share compute.' },
   { title: 'How do I know whether my job has GPU access?', description: 'Open your reservation’s job details to see whether the worker confirmed GPU attachment. Supported NVIDIA workers on Linux also report sampled peak GPU memory for the job.' },
-  { title: 'What do I need to share a machine?', description: 'Open Share Compute for the macOS, Windows, or Linux setup. Manual workers use Python 3.11+ and Docker. Compatible Macs can also use the NODEVA Provider preview, which sets up its own runtime for CPU jobs.' },
+  { title: 'What do I need to share a machine?', description: 'The NODEVA Provider preview sets up the runtime for CPU jobs on compatible Macs. In Share Compute, open Enroll a node to see the app steps or expand Manual worker setup for Windows, Linux, and macOS.' },
   { title: 'What kinds of jobs can I run?', description: 'NODEVA runs container jobs such as Python scripts, FFmpeg encoding, Blender rendering, and AI inference. Choose a template or use an allowed container image and command.' },
   { title: 'What if my preferred time is already booked?', description: 'When your search has no exact matches, Discover can suggest the next available slot that fits your hardware, budget, and booking duration.' },
   { title: 'How do I see the cost before booking?', description: 'Search results show the hourly rate and quoted total for the selected window. Review the quote before confirming payment.' },

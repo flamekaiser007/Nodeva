@@ -412,10 +412,15 @@ test('a failed addAvailability call shows the real error, not a silent failure',
 // that only worked on macOS/Linux. A real Windows machine hit exactly that.
 // The worker is a pip package now, so enrolling needs no source checkout.
 
-test('setup is a pip install, not a repo clone', async () => {
+test('app setup appears first and manual commands are collapsed by default', async () => {
   api.providerDashboard.mockResolvedValue(dashboardWithNoNodes())
   render(<ProviderDashboard />)
   fireEvent.click(await screen.findByRole('button', { name: /enroll a node/i }))
+  const manualSetup = screen.getByText(/Manual worker setup for Windows/)
+  expect(manualSetup.closest('details')).not.toHaveAttribute('open')
+  expect(screen.getByRole('heading', { name: 'Use the NODEVA Provider app' })).toBeVisible()
+  fireEvent.click(manualSetup)
+  expect(manualSetup.closest('details')).toHaveAttribute('open')
 
   expect(screen.getByText(/python3 -m pip install .*nodeva-worker/)).toBeInTheDocument()
   // The things a provider should never have to do to list a machine.
@@ -428,6 +433,7 @@ test('the identity step is one command, on every platform', async () => {
   api.providerDashboard.mockResolvedValue(dashboardWithNoNodes())
   render(<ProviderDashboard />)
   fireEvent.click(await screen.findByRole('button', { name: /enroll a node/i }))
+  fireEvent.click(screen.getByText(/Manual worker setup for Windows/))
 
   expect(screen.getByText('nodeva-identity')).toBeInTheDocument()
 
@@ -441,6 +447,7 @@ test('the install command is spelled for the chosen platform', async () => {
   api.providerDashboard.mockResolvedValue(dashboardWithNoNodes())
   render(<ProviderDashboard />)
   fireEvent.click(await screen.findByRole('button', { name: /enroll a node/i }))
+  fireEvent.click(screen.getByText(/Manual worker setup for Windows/))
 
   expect(screen.getByText(/^python3 -m pip install /)).toBeInTheDocument()
 
@@ -453,6 +460,7 @@ test('the enrollment copy icons copy the full command for the selected platform'
   api.providerDashboard.mockResolvedValue(dashboardWithNoNodes())
   render(<ProviderDashboard />)
   await user.click(await screen.findByRole('button', { name: /enroll a node/i }))
+  await user.click(screen.getByText(/Manual worker setup for Windows/))
   await user.click(screen.getAllByRole('button', { name: /^Windows$/ })[0])
   const [copyInstall, copyIdentity] = screen.getAllByRole('button', { name: 'Copy command' })
   await user.click(copyInstall)

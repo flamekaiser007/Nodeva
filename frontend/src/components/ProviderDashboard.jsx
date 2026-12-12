@@ -742,17 +742,9 @@ function EnrollNodeForm({ onEnrolled }) {
 
   return (
     <form onSubmit={submit} className="grid gap-3 rounded-lg border border-neutral-200 bg-white p-4">
-      <section aria-labelledby="provider-setup" className="space-y-2 text-sm text-neutral-600">
-        <h3 id="provider-setup" className="font-semibold text-[#153c32]">Set up the machine you want to share</h3>
-        <ul className="list-disc space-y-1 pl-5">
-          <li><strong>Windows.</strong> Install Python 3.11+ and start Docker Desktop in Linux-container mode. Use the Windows commands below in PowerShell.</li>
-          <li><strong>Linux.</strong> Install Python 3.11+ and start Docker Engine. Run the worker from an account that can access Docker.</li>
-          <li><strong>macOS.</strong> For manual CPU sharing, install Python 3.11+ and start Docker Desktop. Compatible Macs can also use the desktop preview below.</li>
-        </ul>
-      </section>
       <section aria-labelledby="provider-mac-setup" className="rounded-xl border border-[#dbe5df] bg-[#f3f8f4] p-4 text-sm text-[#284b3c]">
-        <h3 id="provider-mac-setup" className="font-semibold text-[#153c32]">Optional desktop preview for macOS</h3>
-        <p className="mt-1">The preview requires macOS 14 or newer and a Mac with an Apple M-series chip. It supports CPU jobs and sets up Python and Docker Engine in its own Linux VM.</p>
+        <h3 id="provider-mac-setup" className="font-semibold text-[#153c32]">Use the NODEVA Provider app</h3>
+        <p className="mt-1">The app sets up its runtime for you. You don’t need to install Python or Docker Desktop separately. The CPU-sharing preview is available for Macs with an Apple M-series chip running macOS 14 or newer.</p>
         <ol className="mt-2 list-decimal space-y-1 pl-5">
           <li>Open the app on the Mac you’re sharing and click <strong>Set up and copy public identity</strong>.</li>
           <li>Paste the copied identity below, set the hourly price and availability, and enroll the machine.</li>
@@ -761,28 +753,32 @@ function EnrollNodeForm({ onEnrolled }) {
         <a href="https://github.com/flamekaiser007/Nodeva/blob/codex/public-deployment/worker/macos/README.md"
           className="mt-2 inline-block font-semibold text-[#245943] underline underline-offset-2">Read the Mac preview setup guide</a>
       </section>
-      <p className="text-xs text-neutral-600">
-        <strong>Manual worker commands.</strong> Install Git as well. Use a Python virtual environment if your OS manages system Python packages. Run the commands on the machine you’re sharing.
-      </p>
-      {/* Installs straight from the repository rather than `pip install
-          nodeva-worker`, because that name is not on PyPI yet -- printing the
-          short form would fail for every provider, and worse, invites someone
-          else to register the name and serve them a different package. Switch
-          to the short form the day worker/ is published; nothing else about
-          these instructions changes. */}
-      <PlatformSnippet isWindows={isWindows} setIsWindows={setIsWindows}
-        unix={`python3 -m pip install "nodeva-worker @ git+https://github.com/flamekaiser007/Nodeva.git#subdirectory=worker"`}
-        windows={`py -3 -m pip install "nodeva-worker @ git+https://github.com/flamekaiser007/Nodeva.git#subdirectory=worker"`}
-      />
-      <p className="text-xs text-neutral-500">
-        Start Docker, then run this and paste its output below (the worker generates and
-        keeps the private key -- it never leaves that machine). This also
-        fills in your GPU details and the CPU and RAM available to containers:
-      </p>
-      <PlatformSnippet isWindows={isWindows} setIsWindows={setIsWindows}
-        unix={`nodeva-identity`}
-        windows={`nodeva-identity`}
-      />
+      <details className="rounded-xl border border-[#dbe5df] p-3 text-sm text-neutral-600">
+        <summary className="cursor-pointer font-semibold text-[#153c32]">Manual worker setup for Windows, Linux, and macOS</summary>
+        <div className="mt-3 space-y-3">
+          <ul className="list-disc space-y-1 pl-5">
+            <li><strong>Windows.</strong> Install Python 3.11+ and start Docker Desktop in Linux-container mode. Use the Windows commands below in PowerShell.</li>
+            <li><strong>Linux.</strong> Install Python 3.11+ and start Docker Engine. Run the worker from an account that can access Docker.</li>
+            <li><strong>macOS.</strong> For manual CPU sharing, install Python 3.11+ and start Docker Desktop.</li>
+          </ul>
+          <p className="text-xs text-neutral-600">
+            <strong>Manual worker commands.</strong> Install Git as well. Use a Python virtual environment if your OS manages system Python packages. Run the commands on the machine you’re sharing.
+          </p>
+          <PlatformSnippet isWindows={isWindows} setIsWindows={setIsWindows}
+            unix={`python3 -m pip install "nodeva-worker @ git+https://github.com/flamekaiser007/Nodeva.git#subdirectory=worker"`}
+            windows={`py -3 -m pip install "nodeva-worker @ git+https://github.com/flamekaiser007/Nodeva.git#subdirectory=worker"`}
+          />
+          <p className="text-xs text-neutral-500">
+            Start Docker, then run this and paste its output below (the worker generates and
+            keeps the private key -- it never leaves that machine). This also
+            fills in your GPU details and the CPU and RAM available to containers:
+          </p>
+          <PlatformSnippet isWindows={isWindows} setIsWindows={setIsWindows}
+            unix={`nodeva-identity`}
+            windows={`nodeva-identity`}
+          />
+        </div>
+      </details>
       <label className="grid gap-1 text-sm font-medium">Public identity
         <input required placeholder="Paste the public identity JSON" value={pubKey}
           onChange={(e) => handlePaste(e.target.value)}
@@ -794,7 +790,7 @@ function EnrollNodeForm({ onEnrolled }) {
           below before enrolling.
         </p>
       )}
-      {detected && (ram === '0' || cores === '0') && <p role="alert" className="text-xs text-amber-700">Copy the identity again once the runtime is ready. For manual setup, start Docker and rerun nodeva-identity.</p>}
+      {detected && (ram === '0' || cores === '0') && <p role="alert" className="text-xs text-amber-700">Once the runtime is ready, get a fresh public identity and paste it again.</p>}
       {noGpuDetected && (
         <p className="text-xs text-amber-700">
           No supported GPU runtime was detected. You can still list this
