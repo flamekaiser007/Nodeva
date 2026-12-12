@@ -752,14 +752,14 @@ function EnrollNodeForm({ onEnrolled }) {
             ['Mac · Apple chip', 'NODEVA-Provider-macOS-arm64.zip'],
             ['Mac · Intel chip', 'NODEVA-Provider-macOS-x86_64.zip'],
           ].map(([platform, filename]) => (
-            <a key={filename} href={`https://github.com/flamekaiser007/Nodeva/releases/download/provider-preview-v0.1.0/${filename}`}
+            <a key={filename} href={`https://github.com/flamekaiser007/Nodeva/releases/download/provider-preview-v0.1.1/${filename}`}
               className="flex min-h-11 items-center justify-center gap-2 rounded-lg border border-[#baccbf] bg-white px-2 py-2 text-center text-xs font-semibold text-[#153c32] hover:bg-emerald-50 sm:text-sm"
               aria-label={`Download NODEVA Provider for ${platform}`}>
               <span aria-hidden="true">↓</span>{platform}
             </a>
           ))}
         </div>
-        <p className="mt-2 text-xs">CPU jobs only. Windows, Linux, and Intel Mac builds are early previews awaiting end-to-end testing on those systems.</p>
+        <p className="mt-2 text-xs">CPU jobs only. Windows may need administrator approval to enable WSL 2. Ubuntu and Debian may ask to install virtualization tools. See the setup guide for platform and signing requirements.</p>
         <ol className="mt-2 list-decimal space-y-1 pl-5">
           <li>Open the app or launcher on the computer you’re sharing. Choose the setup option and copy its public identity.</li>
           <li>Paste the copied identity below, set the hourly price and availability, and enroll the machine.</li>

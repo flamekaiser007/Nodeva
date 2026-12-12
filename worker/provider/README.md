@@ -1,6 +1,6 @@
 # NODEVA Provider previews
 
-Download the packages from the [NODEVA Provider preview release](https://github.com/flamekaiser007/Nodeva/releases/tag/provider-preview-v0.1.0).
+Download the packages from the [NODEVA Provider preview release](https://github.com/flamekaiser007/Nodeva/releases/tag/provider-preview-v0.1.1).
 
 Choose the package for the machine you want to share. The launcher provisions
 Python and Docker Engine inside its managed Linux environment. It does not use
@@ -11,7 +11,7 @@ the first setup and container image downloads.
 | --- | --- | --- |
 | macOS | `NODEVA-Provider-macOS-arm64.zip` or `NODEVA-Provider-macOS-x86_64.zip` | macOS 14 or newer on Apple M-series or Intel |
 | Windows | `NODEVA-Provider-Windows-x64.zip` | Windows 11 on 64-bit Intel or AMD with virtualization enabled. The launcher can request administrator approval to enable WSL 2 and Windows may need a restart. |
-| Linux | `NODEVA-Provider-Linux-x86_64.tar.gz` | 64-bit Intel or AMD. The launcher can install QEMU and OpenSSH with approval on Ubuntu and Debian. Other distributions need equivalent virtualization tools. |
+| Linux | `NODEVA-Provider-Linux-x86_64.tar.gz` | 64-bit Intel or AMD. The launcher can install QEMU and OpenSSH with approval on Ubuntu and Debian. Other distributions need equivalent virtualization tools. If `/dev/kvm` exists, your account needs permission to use it. |
 
 1. Extract the package. Open **NODEVA Provider.app** on macOS, run
    **Start-NODEVA.cmd** on Windows, or run `./NODEVA-Provider` in a terminal
@@ -42,10 +42,13 @@ Build tooling needs Python with pip and a Bash shell. Run
 Set `NODEVA_MAC_ARCH=x86_64` to cross-build the Intel app from an Apple
 M-series build host. See the [macOS notes](../macos/README.md) for signing.
 
-Run enrollment, the readiness test, and stop and restart on the target
-platform before distributing a build. Windows, Linux, and Intel macOS
-packages are previews pending end-to-end tests on their target hosts.
-Public distribution of macOS
-packages requires Developer ID signing and notarization. The Windows
+The [Provider runtime workflow](https://github.com/flamekaiser007/Nodeva/actions/workflows/provider-runtime.yml)
+checks clean setup, identity generation, CPU job execution, and shutdown
+on Windows Server with WSL 2, Ubuntu, and Intel macOS. Use My Machines to
+confirm that your installation can connect to the marketplace and run its
+readiness check.
+
+Public distribution of macOS packages requires Developer ID signing and
+notarization. The Windows
 preview uses an unsigned PowerShell script. Organization execution
 policies may require an administrator-signed package.
