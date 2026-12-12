@@ -423,6 +423,8 @@ test('app setup appears first and manual commands are collapsed by default', asy
     'NODEVA-Provider-Windows-x64.zip',
     'NODEVA-Provider-Linux-x86_64.tar.gz',
   ])
+  expect(screen.getByRole('button', { name: 'Mac · Apple chip' })).toBeDisabled()
+  expect(screen.getByRole('button', { name: 'Mac · Intel chip' })).toBeDisabled()
   expect(screen.getByText(/Mac downloads are paused while the Provider app awaits Apple notarization/)).toBeInTheDocument()
   fireEvent.click(manualSetup)
   expect(manualSetup.closest('details')).toHaveAttribute('open')
