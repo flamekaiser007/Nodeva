@@ -24,7 +24,7 @@ const questions = [
 ]
 
 const providerSteps = [
-  { title: 'Enroll your machine', description: 'Copy the public identity from the Apple Silicon app or generate it with the manual worker. Paste it in Share Compute, choose an hourly rate, and enroll.' },
+  { title: 'Enroll your machine', description: 'In Share Compute, follow the setup instructions for your machine to get its public identity. Paste it into the enrollment form, set an hourly rate, and enroll.' },
   { title: 'Open booking windows', description: 'Set the hours you want to share from your machine’s availability calendar.' },
   { title: 'Check readiness', description: 'Start sharing in the Mac app or launch your manual worker. In My Machines, check the connection and rentable capacity, then run the container test.' },
 ]
