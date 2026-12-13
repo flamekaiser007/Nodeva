@@ -430,6 +430,11 @@ test('enrollment starts with compact setup options and visible machine details',
     'NODEVA-Provider-Windows-x64.zip',
     'NODEVA-Provider-Linux-x86_64.tar.gz',
   ])
+  const permissions = screen.getByText('Admin access or virtualization errors')
+  expect(permissions.closest('details')).not.toHaveAttribute('open')
+  fireEvent.click(permissions)
+  expect(screen.getByText('wsl --install --no-distribution')).toBeVisible()
+  expect(screen.getByText('sudo adduser "$USER" kvm')).toBeVisible()
   fireEvent.click(macSetup)
   expect(screen.getByText('Python 3.11 or newer with pip')).toBeVisible()
   expect(screen.getByText('Git')).toBeVisible()

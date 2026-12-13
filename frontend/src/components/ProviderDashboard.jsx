@@ -769,7 +769,26 @@ function EnrollNodeForm({ formRef, onEnrolled }) {
               </a>
             ))}
           </div>
-          <p className="mt-2 text-xs">CPU jobs only. Windows may need administrator approval to enable WSL 2. Ubuntu and Debian may ask to install virtualization tools. See the setup guide for platform and signing requirements.</p>
+          <p className="mt-2 text-xs">These previews support CPU jobs.</p>
+          <details className="mt-3 rounded-lg border border-[#dbe5df] bg-white p-3">
+            <summary className="cursor-pointer font-semibold text-[#153c32]">Admin access or virtualization errors</summary>
+            <div className="mt-3 grid gap-3">
+              <div className="grid gap-2">
+                <h3 className="font-semibold">Windows · Enable WSL 2</h3>
+                <p>Run <code>Start-NODEVA.cmd</code> and choose setup. If it asks to enable WSL 2, enter <code>y</code> and approve the Windows administrator prompt. Restart if Windows asks, then reopen NODEVA Provider.</p>
+                <p>To enable WSL yourself, open PowerShell with <strong>Run as administrator</strong> and run:</p>
+                <CommandSnippet command="wsl --install --no-distribution" copyLabel="Copy WSL install command" />
+              </div>
+              <div className="grid gap-2 border-t border-[#dbe5df] pt-3">
+                <h3 className="font-semibold">Ubuntu and Debian · QEMU and KVM permissions</h3>
+                <p>If setup asks to install QEMU and OpenSSH, enter <code>y</code> and provide your Linux password when <code>sudo</code> prompts.</p>
+                <p>If you see <code>/dev/kvm</code> permission denied, use <code>ls -l /dev/kvm</code> to check the device’s group. If it belongs to <code>kvm</code>, run this as the user who will share compute:</p>
+                <CommandSnippet command={'sudo adduser "$USER" kvm'} copyLabel="Copy KVM permissions command" />
+                <p>Sign out of Linux and back in, then retry setup.</p>
+              </div>
+              <p className="text-xs">If you lack administrator or sudo access, ask your IT administrator to approve setup or grant KVM access.</p>
+            </div>
+          </details>
           <ol className="mt-2 list-decimal space-y-1 pl-5">
             <li>Open the app or launcher on the computer you’re sharing. Choose the setup option and copy its public identity.</li>
             <li>Paste the copied identity below, set the hourly price and availability, and enroll the machine.</li>
