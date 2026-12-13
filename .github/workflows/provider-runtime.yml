@@ -20,9 +20,6 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
-      - name: Grant the test account access to KVM
-        run: |
-          if [ -c /dev/kvm ]; then sudo setfacl -m "u:$(id -un):rw" /dev/kvm; fi
       - name: Build and exercise the Linux preview
         shell: bash
         run: |
@@ -32,11 +29,31 @@ jobs:
           export NODEVA_PROVIDER_STATE_DIR="$RUNNER_TEMP/nodeva-vm"
           app="$RUNNER_TEMP/NODEVA-Provider/NODEVA-Provider"
           trap 'status=$?; if (( status )); then tail -60 "$NODEVA_PROVIDER_STATE_DIR/nodeva-runtime/ha.stderr.log" 2>/dev/null || true; fi; "$app" stop' EXIT
-          "$app" prepare <<< y > "$RUNNER_TEMP/identity.json"
+          account="$(id -un)"
+          test -c /dev/kvm
+          # Match the group-owned device and denied access described in Share Compute.
+          sudo setfacl -b /dev/kvm
+          sudo chgrp kvm /dev/kvm
+          sudo chmod 0660 /dev/kvm
+          if id -nG "$account" | tr ' ' '\n' | grep -Fx kvm; then
+            sudo gpasswd -d "$account" kvm
+          fi
+          as_provider() { sudo -u "$account" --preserve-env=NODEVA_PROVIDER_STATE_DIR "$@"; }
+          as_provider bash -c '[[ ! -r /dev/kvm && ! -w /dev/kvm ]]'
+          if as_provider "$app" prepare <<< y > "$RUNNER_TEMP/denied.log" 2>&1; then
+            echo 'Setup unexpectedly succeeded without KVM access.' >&2
+            exit 1
+          fi
+          cat "$RUNNER_TEMP/denied.log"
+          grep -F 'QEMU needs access to /dev/kvm' "$RUNNER_TEMP/denied.log"
+          sudo adduser "$USER" kvm
+          # Start a fresh process with supplementary groups from the account database.
+          as_provider bash -c '[[ -r /dev/kvm && -w /dev/kvm ]] && exec 3<> /dev/kvm'
+          as_provider "$app" prepare <<< y > "$RUNNER_TEMP/identity.json"
           python -c 'import json,sys; x=json.load(open(sys.argv[1])); assert len(x["public_key_hex"]) == 64 and x["cpu_cores"] > 0 and x["ram_gb"] > 0' "$RUNNER_TEMP/identity.json"
-          "$app" smoke
-          "$app" stop
-          "$app" status | grep -Fx 'Runtime stopped.'
+          as_provider "$app" smoke
+          as_provider "$app" stop
+          as_provider "$app" status | grep -Fx 'Runtime stopped.'
 
   intel-mac:
     runs-on: macos-15-intel
@@ -79,6 +96,17 @@ jobs:
       - name: Exercise the Windows preview on WSL 2
         shell: powershell
         run: |
+          wsl --version
+          if ($LASTEXITCODE -ne 0) {
+            Write-Host 'WSL is missing. Running the documented install command as the runner administrator.'
+            wsl --install --no-distribution
+            if ($LASTEXITCODE -ne 0) { throw "WSL installation returned exit code $LASTEXITCODE." }
+          } else {
+            Write-Host 'This runner already has WSL. The first-enable UAC prompt and reboot are outside this run.'
+          }
           Expand-Archive worker/provider/dist/NODEVA-Provider-Windows-x64.zip -DestinationPath $env:RUNNER_TEMP
           $launcher = Join-Path $env:RUNNER_TEMP 'NODEVA-Provider\Provider.ps1'
           & $launcher -SmokeTest
+          $distro = (wsl --list --verbose) -replace [char]0, '' | Where-Object { $_ -match 'NODEVA-Provider\s+Stopped\s+2\s*$' }
+          if (-not $distro) { throw 'Expected the NODEVA distribution to be stopped and registered as WSL 2.' }
+          Write-Host $distro
