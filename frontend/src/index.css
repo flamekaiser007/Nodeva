@@ -217,3 +217,31 @@ html:has(.public-dialog[open]) {
     animation: workflow-enter 220ms ease-out;
   }
 }
+
+.provider-disclosure > summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: .75rem;
+  cursor: pointer;
+  list-style: none;
+}
+
+.provider-disclosure > summary::-webkit-details-marker {
+  display: none;
+}
+
+.provider-disclosure > summary::after {
+  content: "";
+  width: .45rem;
+  height: .45rem;
+  flex: none;
+  margin-right: .2rem;
+  border-right: 1.5px solid currentColor;
+  border-bottom: 1.5px solid currentColor;
+  transform: rotate(45deg);
+}
+
+.provider-disclosure[open] > summary::after {
+  transform: rotate(225deg);
+}

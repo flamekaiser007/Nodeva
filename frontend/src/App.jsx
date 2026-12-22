@@ -407,7 +407,7 @@ function Marketplace({ showSignOut, shareRequested, session, setSession, onSignO
 
         {page === 'share' && session ? (
           <>
-            <WorkspaceHero title="Share Compute" description="Manage your machines, booking windows, and earnings." />
+            <WorkspaceHero title="Share Compute" description="Manage your machines, booking windows, and earnings." animate={false} />
             <ProviderDashboard />
           </>
         ) : page === 'compute' && session ? (
@@ -464,9 +464,9 @@ function Marketplace({ showSignOut, shareRequested, session, setSession, onSignO
   )
 }
 
-function WorkspaceHero({ title, description, children }) {
+function WorkspaceHero({ title, description, children, animate = true }) {
   return (
-    <section className="workspace-hero workflow-hero relative isolate flex flex-wrap items-end justify-between gap-5 overflow-hidden rounded-[1.4rem] border border-[#315649] px-5 py-7 text-white sm:px-9 sm:py-10">
+    <section className={`workspace-hero ${animate ? 'workflow-hero' : ''} relative isolate flex flex-wrap items-end justify-between gap-5 overflow-hidden rounded-[1.4rem] border border-[#315649] px-5 py-7 text-white sm:px-9 sm:py-10`}>
       <div className="max-w-xl">
         <h1 className="text-3xl font-semibold leading-tight tracking-[-0.045em] sm:text-5xl">{title}</h1>
         <p className="mt-2 max-w-md text-sm leading-relaxed text-[#d1e9de] sm:text-base">{description}</p>

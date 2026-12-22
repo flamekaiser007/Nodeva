@@ -4,7 +4,9 @@ import { formatMemory } from '../lib/resources'
 import { api, workerWsUrl } from '../api'
 import { nextLocalDayStart, toDatetimeLocalValue } from '../lib/datetime'
 
-function paise(p) { return `₹${(p / 100).toFixed(2)}` }
+const rupees = new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR' })
+
+function paise(p) { return rupees.format(p / 100) }
 
 // Mirrors GET /providers/me/dashboard exactly -- one fetch, one render.
 // Node enrollment here only accepts a PUBLIC key: the private key is
@@ -99,6 +101,7 @@ export default function ProviderDashboard() {
   if (!dashboard) return <div className="text-neutral-500">Loading…</div>
 
   const { reputation, earnings, nodes, disputes } = dashboard
+  const connectedCount = nodes.filter((node) => node.online).length
 
   const selectedNode = nodes.find((node) => node.node_id === calendarNodeId) ?? nodes[0]
 
@@ -108,79 +111,87 @@ export default function ProviderDashboard() {
   }
 
   return (
-    <div className="space-y-6">
-      {error && <p role="alert" className="rounded-lg bg-red-50 px-4 py-3 text-sm text-red-700">{error}</p>}
-      <section aria-labelledby="provider-machines" className="rounded-2xl border border-[#dbe5df] bg-white p-4 shadow-sm sm:p-6">
-        <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
-          <h2 id="provider-machines" className="text-xl font-semibold tracking-tight text-neutral-900">My Machines</h2>
-          <div className="flex flex-wrap items-center gap-2">
-            <CalendarToggle open={calendarOpen} onClick={() => setCalendarOpen((value) => !value)} />
-            <button onClick={() => setShowEnroll((s) => !s)}
-              aria-expanded={showEnroll} aria-controls={showEnroll ? 'provider-enrollment-form' : undefined}
-              className="rounded-lg bg-[#123b32] px-3 py-2 text-sm font-semibold text-white hover:bg-emerald-800">
-              {showEnroll ? 'Close enrollment' : 'Enroll a node'}
-            </button>
-          </div>
-        </div>
-
-        {nodes.length === 0 && !showEnroll && (
-          <div className="rounded-lg border border-dashed border-neutral-300 bg-neutral-50 p-6 text-center text-neutral-500">
-            No machines enrolled yet.
-          </div>
-        )}
-
-        {(existingNodeId || nodes.length > 0) && <div className="grid gap-3">
-          {existingNodeId && <p role="status" className="text-sm text-neutral-600">This identity is already enrolled. Reconnect the worker for machine <code>{existingNodeId}</code> below.</p>}
-          {nodes.map((n) => <NodeCard key={n.node_id} node={n} onRetired={load}
-            onSchedule={() => openCalendar(n.node_id)} />)}
-        </div>}
-      </section>
-      {showEnroll && <EnrollNodeForm formRef={enrollmentRef} onEnrolled={(existingId) => { setExistingNodeId(existingId ?? null); setShowEnroll(false); load() }} />}
-      {calendarOpen && <section ref={calendarRef} tabIndex={-1} id="provider-availability-calendar" aria-labelledby="provider-schedule"
-        className="rounded-xl border border-[#dbe5df] bg-white p-4 shadow-sm">
-        <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
-          <h2 id="provider-schedule" className="text-lg font-semibold text-neutral-900">Availability schedule</h2>
-          <button type="button" onClick={() => setCalendarOpen(false)}
-            className="rounded-md px-2 py-1 text-sm font-medium text-neutral-700 hover:bg-neutral-100">Close schedule</button>
-        </div>
-        {nodes.length > 0 ? (
-          <>
-            {nodes.length > 1 && (
-              <label className="mb-3 flex items-center gap-2 text-sm text-neutral-600">
-                Machine
-                <select value={selectedNode.node_id}
-                  onChange={(e) => setCalendarNodeId(e.target.value)}
-                  className="rounded border border-neutral-300 bg-white px-2 py-1.5">
-                  {nodes.map((node) => <option key={node.node_id} value={node.node_id}>{node.gpu_model || 'CPU-only node'} · {node.node_id.slice(0, 8)}</option>)}
-                </select>
-              </label>
-            )}
-            <AvailabilityCalendar
-              key={selectedNode.node_id}
-              node={selectedNode}
-              onUpdated={load}
-            />
-          </>
-        ) : <CalendarEmptyState />}
-      </section>}
-      <details className="rounded-2xl border border-[#dbe5df] bg-white p-4 shadow-sm sm:p-6" open={disputes.length > 0}>
-        <summary className="cursor-pointer text-lg font-semibold tracking-tight text-neutral-900">Earnings &amp; reputation</summary>
-        <div className="mt-4 space-y-3">
-          <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
-            <Stat label="Today" value={paise(earnings.today_paise)} />
-            <Stat label="This week" value={paise(earnings.week_paise)} />
-            <Stat label="This month" value={paise(earnings.month_paise)} />
-            <Stat label="All time" value={paise(earnings.available_paise)} />
+    <div className="grid items-start gap-5 lg:grid-cols-[minmax(0,2fr)_minmax(18rem,1fr)]">
+      {error && <p role="alert" className="rounded-lg bg-red-50 px-4 py-3 text-sm text-red-700 lg:col-span-2">{error}</p>}
+      <div className="min-w-0 space-y-5">
+        <section aria-labelledby="provider-machines" className="rounded-2xl border border-[#d2e1d7] bg-white p-4 shadow-sm sm:p-6">
+          <div className="mb-5 flex flex-wrap items-center justify-between gap-4">
+            <div>
+              <h2 id="provider-machines" className="text-2xl font-semibold tracking-tight text-[#142b24]">My Machines</h2>
+              {nodes.length > 0 && <p className="mt-1 text-sm text-[#466056]">{nodes.length} enrolled · {connectedCount} connected</p>}
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <CalendarToggle open={calendarOpen} onClick={() => setCalendarOpen((value) => !value)} />
+              <button onClick={() => setShowEnroll((s) => !s)}
+                aria-expanded={showEnroll} aria-controls={showEnroll ? 'provider-enrollment-form' : undefined}
+                className="min-h-11 rounded-lg bg-[#123b32] px-4 py-2 text-sm font-semibold text-white hover:bg-emerald-800">
+                {showEnroll ? 'Close enrollment' : 'Enroll a node'}
+              </button>
+            </div>
           </div>
 
-          <div className="rounded-lg border border-neutral-200 bg-white p-4">
-            <div className="flex items-center justify-between text-sm">
+          {nodes.length === 0 && !showEnroll && (
+            <div className="grid justify-items-center gap-2 rounded-xl border border-dashed border-[#bfd4c5] bg-[#f4f9f5] px-4 py-9 text-center sm:py-12">
+              <span className="grid size-12 place-items-center rounded-xl bg-[#e0efe5] text-[#215545]"><MachineIcon /></span>
+              <p className="mt-1 font-semibold text-[#153c32]">No machines enrolled yet.</p>
+              <p className="max-w-xs text-sm leading-relaxed text-[#466056]">Enroll a machine to set its hourly rate and choose when renters can book it.</p>
+            </div>
+          )}
+
+          {(existingNodeId || nodes.length > 0) && <div className="grid gap-3">
+            {existingNodeId && <p role="status" className="text-sm text-neutral-600">This identity is already enrolled. Reconnect the worker for machine <code>{existingNodeId}</code> below.</p>}
+            {nodes.map((n) => <NodeCard key={n.node_id} node={n} onRetired={load}
+              onSchedule={() => openCalendar(n.node_id)} />)}
+          </div>}
+        </section>
+        {showEnroll && <EnrollNodeForm formRef={enrollmentRef} onEnrolled={(existingId) => { setExistingNodeId(existingId ?? null); setShowEnroll(false); load() }} />}
+        {calendarOpen && <section ref={calendarRef} tabIndex={-1} id="provider-availability-calendar" aria-labelledby="provider-schedule"
+          className="rounded-xl border border-[#dbe5df] bg-white p-4 shadow-sm">
+          <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+            <h2 id="provider-schedule" className="text-lg font-semibold text-neutral-900">Availability schedule</h2>
+            <button type="button" onClick={() => setCalendarOpen(false)}
+              className="rounded-md px-2 py-1 text-sm font-medium text-neutral-700 hover:bg-neutral-100">Close schedule</button>
+          </div>
+          {nodes.length > 0 ? (
+            <>
+              {nodes.length > 1 && (
+                <label className="mb-3 flex items-center gap-2 text-sm text-neutral-600">
+                  Machine
+                  <select value={selectedNode.node_id}
+                    onChange={(e) => setCalendarNodeId(e.target.value)}
+                    className="rounded border border-neutral-300 bg-white px-2 py-1.5">
+                    {nodes.map((node) => <option key={node.node_id} value={node.node_id}>{node.gpu_model || 'CPU-only node'} · {node.node_id.slice(0, 8)}</option>)}
+                  </select>
+                </label>
+              )}
+              <AvailabilityCalendar
+                key={selectedNode.node_id}
+                node={selectedNode}
+                onUpdated={load}
+              />
+            </>
+          ) : <CalendarEmptyState />}
+        </section>}
+      </div>
+      <details className="provider-disclosure min-w-0 rounded-2xl border border-[#d2e1d7] bg-white shadow-sm" open>
+        <summary className="px-4 py-4 text-lg font-semibold tracking-tight text-[#142b24] sm:px-6">Earnings &amp; reputation</summary>
+        <div className="space-y-4 border-t border-[#e3ebe5] p-4 sm:p-6">
+          <div>
+            <p className="text-sm text-[#466056]">All-time earnings</p>
+            <p className="mt-1 break-words text-3xl font-semibold tracking-tight text-[#153c32] tabular-nums">{paise(earnings.available_paise)}</p>
+          </div>
+          <div className="grid grid-cols-2 overflow-hidden rounded-xl border border-[#dbe5df] bg-[#dbe5df] gap-px">
+            <Stat label="Last 24 hours" value={paise(earnings.today_paise)} />
+            <Stat label="Last 7 days" value={paise(earnings.week_paise)} />
+            <Stat label="Last 30 days" value={paise(earnings.month_paise)} />
+            <Stat label="Jobs" value={reputation.jobs_total} />
+          </div>
+
+          <div className="border-t border-[#e3ebe5] pt-3">
+            <div className="flex flex-wrap items-center justify-between gap-2 text-sm">
               <span className="font-medium text-neutral-700">Reputation</span>
               <span className="text-neutral-500">
-                {reputation.jobs_total} jobs
-                {reputation.reliability !== null && (
-                  <> · {(reputation.reliability * 100).toFixed(0)}% reliable</>
-                )}
+                {reputation.reliability === null ? 'No rating yet' : `${(reputation.reliability * 100).toFixed(0)}% reliable`}
               </span>
             </div>
           </div>
@@ -201,10 +212,19 @@ function CalendarIcon() {
   )
 }
 
+function MachineIcon() {
+  return (
+    <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" className="size-6">
+      <rect x="3" y="4" width="18" height="13" rx="2" />
+      <path d="M12 17v3m-4 0h8" />
+    </svg>
+  )
+}
+
 function CalendarToggle({ open, onClick }) {
   return (
     <button type="button" onClick={onClick}
-      className="rounded-md border border-neutral-200 bg-white p-2 text-neutral-700 hover:bg-neutral-50"
+      className="grid size-11 place-items-center rounded-lg border border-[#bfd4c5] bg-white text-[#215545] hover:bg-[#edf6ef]"
       aria-label={open ? 'Close availability calendar' : 'Open availability calendar'}
       aria-expanded={open} title={open ? 'Close calendar' : 'Open calendar'}>
       <CalendarIcon />
@@ -317,9 +337,9 @@ function DisputeHistory({ disputes }) {
 
 function Stat({ label, value }) {
   return (
-    <div className="workspace-card rounded-xl border border-[#dbe5df] bg-white px-4 py-3">
+    <div className="min-w-0 bg-[#f8faf7] px-3 py-3">
       <div className="text-xs text-neutral-500">{label}</div>
-      <div className="mt-1 text-xl font-semibold tabular-nums tracking-tight text-[#153c32]">{value}</div>
+      <div className="mt-1 break-words text-base font-semibold tabular-nums tracking-tight text-[#153c32]">{value}</div>
     </div>
   )
 }
@@ -351,13 +371,16 @@ function NodeCard({ node, onRetired, onSchedule }) {
   const gpu = node.online ? node.heartbeat?.gpu : null
 
   return (
-    <article className="workspace-card rounded-xl border border-[#dbe5df] bg-[#f8faf7] p-4 sm:p-5">
+    <article className="workspace-card min-w-0 rounded-xl border border-[#ccdfd1] bg-[#edf6ef] p-4 sm:p-5">
       <div className="flex flex-wrap items-start justify-between gap-3">
-        <div className="min-w-0">
-          <h3 className="break-words text-lg font-semibold text-neutral-900">{node.gpu_model || 'CPU-only node'}</h3>
-          <p className="mt-0.5 text-sm tabular-nums text-neutral-600">{paise(node.price_paise_hr)}/hr</p>
+        <div className="flex min-w-0 items-center gap-3">
+          <span className="grid size-10 shrink-0 place-items-center rounded-lg bg-[#dceee1] text-[#215545]"><MachineIcon /></span>
+          <div className="min-w-0">
+            <h3 className="break-words text-lg font-semibold leading-tight text-[#142b24]">{node.gpu_model || 'CPU-only node'}</h3>
+            <span className={`mt-1 inline-block rounded-full px-2 py-0.5 text-xs font-semibold ${tone}`}>{label}</span>
+          </div>
         </div>
-        <span className={`rounded-full px-2.5 py-1 text-xs font-semibold ${tone}`}>{label}</span>
+        <p className="text-base font-semibold tabular-nums text-[#153c32]">{paise(node.price_paise_hr)}<span className="text-xs font-normal text-[#466056]">/hr</span></p>
       </div>
       {action && <p className="mt-2 text-sm text-neutral-600">{action}</p>}
       {available && (
@@ -379,8 +402,8 @@ function NodeCard({ node, onRetired, onSchedule }) {
       </div>
       {error && <p role="alert" className="mt-2 text-sm text-red-700">{error}</p>}
 
-      <details className="mt-4 border-t border-[#dbe5df] pt-3 text-sm">
-        <summary className="cursor-pointer font-medium text-neutral-800">Worker diagnostics</summary>
+      <details className="provider-disclosure mt-4 border-t border-[#ccdfd1] text-sm">
+        <summary className="py-3 font-medium text-[#142b24]">Worker diagnostics</summary>
         <MachineReadiness node={node} />
         {gpu && (
           <p className="mt-2 text-xs text-neutral-600">
@@ -389,9 +412,9 @@ function NodeCard({ node, onRetired, onSchedule }) {
         )}
         {node.hardware_mismatch && <HardwareMismatchNotice mismatches={node.hardware_mismatch} />}
       </details>
-      <details className="mt-3 text-xs text-neutral-600">
-        <summary className="cursor-pointer text-sm font-medium text-neutral-800">Worker identity and controls</summary>
-        <div className="mt-2 space-y-1">
+      <details className="provider-disclosure border-t border-[#ccdfd1] text-xs text-neutral-600">
+        <summary className="py-3 text-sm font-medium text-[#142b24]">Worker identity and controls</summary>
+        <div className="space-y-1 pb-3">
           <p className="break-all">Node ID <code>{node.node_id}</code></p>
           <p>Hourly price for the app <strong>{node.price_paise_hr} paise/hour</strong></p>
           <p className="break-all">Enrolled public key <code>{node.public_key_hex}</code></p>
@@ -754,7 +777,7 @@ function EnrollNodeForm({ formRef, onEnrolled }) {
         <p className="mt-1 text-sm text-neutral-600">Set up the worker on the machine you’re sharing, then paste its public identity.</p>
       </div>
       <div className="grid min-w-0 gap-2">
-        <details name="provider-setup" className="rounded-xl border border-[#dbe5df] bg-[#f3f8f4] p-3 text-sm text-[#284b3c]">
+        <details name="provider-setup" className="provider-disclosure rounded-xl border border-[#dbe5df] bg-[#f3f8f4] p-3 text-sm text-[#284b3c]">
           <summary className="cursor-pointer font-semibold text-[#153c32]">Windows &amp; Linux setup</summary>
           <p className="mt-1">Choose a CPU-sharing preview for your computer. The launcher sets up Python and the container engine inside its managed Linux environment.</p>
           <div className="mt-3 grid grid-cols-2 gap-2" aria-label="Provider preview downloads">
@@ -797,7 +820,7 @@ function EnrollNodeForm({ formRef, onEnrolled }) {
           <a href="https://github.com/flamekaiser007/Nodeva/blob/codex/public-deployment/worker/provider/README.md"
             className="mt-2 inline-block font-semibold text-[#245943] underline underline-offset-2">Read the provider preview setup guide</a>
         </details>
-        <details name="provider-setup" className="rounded-xl border border-[#dbe5df] bg-[#f3f8f4] p-3 text-sm text-[#284b3c]">
+        <details name="provider-setup" className="provider-disclosure rounded-xl border border-[#dbe5df] bg-[#f3f8f4] p-3 text-sm text-[#284b3c]">
           <summary className="cursor-pointer font-semibold text-[#153c32]">Mac setup requirements</summary>
           <p className="mt-1">Apple chip and Intel Macs use the manual worker for CPU sharing. Install these on the Mac you want to share:</p>
           <ul className="mt-2 list-disc space-y-1 pl-5">
@@ -823,7 +846,7 @@ function EnrollNodeForm({ formRef, onEnrolled }) {
           </div>
           <p className="mt-2 text-xs">Open Docker Desktop and wait for <code>docker info</code> to show a Server section. Then open the manual worker setup below and run the macOS / Linux commands in Terminal.</p>
         </details>
-        <details name="provider-setup" className="rounded-xl border border-[#dbe5df] p-3 text-sm text-neutral-600">
+        <details name="provider-setup" className="provider-disclosure rounded-xl border border-[#dbe5df] p-3 text-sm text-neutral-600">
           <summary className="cursor-pointer font-semibold text-[#153c32]">Manual worker setup for Windows, Linux, and macOS</summary>
           <div className="mt-3 space-y-3">
             <ul className="list-disc space-y-1 pl-5">
