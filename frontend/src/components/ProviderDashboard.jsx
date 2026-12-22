@@ -828,23 +828,30 @@ function EnrollNodeForm({ formRef, onEnrolled }) {
             <li>Git</li>
             <li>Docker Desktop for your Mac’s chip. Open it and wait for Docker to start.</li>
           </ul>
-          <details className="mt-3 rounded-lg border border-[#dbe5df] p-3">
-            <summary className="cursor-pointer font-semibold text-[#153c32]">Install with Homebrew</summary>
+          <div className="mt-3 grid gap-2 rounded-lg border border-[#dbe5df] bg-white p-3">
+            <h3 className="font-semibold text-[#153c32]">Install Docker Desktop with Homebrew</h3>
+            <p>With <a href="https://brew.sh/" className="font-medium underline">Homebrew</a> installed, run this in Terminal.</p>
+            <CommandSnippet command="brew install --cask docker-desktop" copyLabel="Copy Homebrew Docker install command" />
+          </div>
+          <details className="provider-disclosure mt-2 rounded-lg border border-[#dbe5df] p-3">
+            <summary className="font-semibold text-[#153c32]">Download a Docker Desktop installer without Homebrew</summary>
+            <p className="mt-2">Check your chip in Apple menu → About This Mac. Open the matching <code>.dmg</code> and drag Docker to Applications.</p>
+            <div className="mt-2 flex flex-wrap gap-2">
+              <a href="https://desktop.docker.com/mac/main/arm64/Docker.dmg" aria-label="Download Docker Desktop for Apple chip"
+                className="rounded-lg border border-[#baccbf] px-3 py-2 font-medium text-[#153c32] hover:bg-emerald-50">Apple silicon (.dmg)</a>
+              <a href="https://desktop.docker.com/mac/main/amd64/Docker.dmg" aria-label="Download Docker Desktop for Intel chip"
+                className="rounded-lg border border-[#baccbf] px-3 py-2 font-medium text-[#153c32] hover:bg-emerald-50">Intel (.dmg)</a>
+            </div>
+          </details>
+          <p className="mt-3 text-xs">Open Docker Desktop from Applications and finish its first-launch setup. In Terminal, run <code>docker info</code> and check for a <strong>Server Version</strong> before setting up the worker.</p>
+          <details className="provider-disclosure mt-2 rounded-lg border border-[#dbe5df] p-3">
+            <summary className="font-semibold text-[#153c32]">Set up Python and Git with Homebrew</summary>
             <div className="mt-2 grid gap-2">
-              <p>Install <a href="https://brew.sh/" className="font-medium underline">Homebrew</a> if you need it. Then run these commands in Terminal.</p>
-              <CommandSnippet command={'brew install python@3.13 git\nbrew install --cask docker-desktop'} copyLabel="Copy Homebrew install commands" />
-              <p className="text-xs">If you’re using a Docker installer below, skip the second command. Before installing the worker, create and activate a Python environment in the same Terminal.</p>
+              <CommandSnippet command="brew install python@3.13 git" copyLabel="Copy Homebrew Python and Git install command" />
+              <p className="text-xs">Before installing the worker, create and activate a Python environment in the same Terminal.</p>
               <CommandSnippet command={'python3.13 -m venv "$HOME/.nodeva-venv"\nsource "$HOME/.nodeva-venv/bin/activate"'} copyLabel="Copy Python environment commands" />
             </div>
           </details>
-          <p className="mt-3 font-semibold text-[#153c32]">Download Docker Desktop</p>
-          <div className="mt-2 flex flex-wrap gap-2">
-            <a href="https://desktop.docker.com/mac/main/arm64/Docker.dmg" aria-label="Download Docker Desktop for Apple chip"
-              className="rounded-lg border border-[#baccbf] px-3 py-2 font-medium text-[#153c32] hover:bg-emerald-50">Apple chip (.dmg)</a>
-            <a href="https://desktop.docker.com/mac/main/amd64/Docker.dmg" aria-label="Download Docker Desktop for Intel chip"
-              className="rounded-lg border border-[#baccbf] px-3 py-2 font-medium text-[#153c32] hover:bg-emerald-50">Intel chip (.dmg)</a>
-          </div>
-          <p className="mt-2 text-xs">Open Docker Desktop and wait for <code>docker info</code> to show a Server section. Then open the manual worker setup below and run the macOS / Linux commands in Terminal.</p>
         </details>
         <details name="provider-setup" className="provider-disclosure rounded-xl border border-[#dbe5df] p-3 text-sm text-neutral-600">
           <summary className="cursor-pointer font-semibold text-[#153c32]">Manual worker setup for Windows, Linux, and macOS</summary>
