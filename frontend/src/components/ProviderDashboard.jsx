@@ -6,6 +6,9 @@ import { nextLocalDayStart, toDatetimeLocalValue } from '../lib/datetime'
 
 const rupees = new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR' })
 
+// Keep manual installs on the worker revision tested with the deployed backend.
+const workerPackage = 'nodeva-worker @ git+https://github.com/flamekaiser007/Nodeva.git@43a3f45fedf09bee4d3748e251244375ae0c76b8#subdirectory=worker'
+
 function paise(p) { return rupees.format(p / 100) }
 
 // Mirrors GET /providers/me/dashboard exactly -- one fetch, one render.
@@ -858,7 +861,7 @@ function EnrollNodeForm({ formRef, onEnrolled }) {
             <li className="space-y-2">
               <h3 className="font-semibold text-[#153c32]">Install the worker and get your public identity</h3>
               <p>The first line installs the worker. After it succeeds, the second prints the public identity for this Mac.</p>
-              <CommandSnippet command={`python -m pip install "nodeva-worker @ git+https://github.com/flamekaiser007/Nodeva.git#subdirectory=worker" &&\nnodeva-identity`} copyLabel="Copy Mac worker install and identity commands" />
+              <CommandSnippet command={`python -m pip install "${workerPackage}" &&\nnodeva-identity`} copyLabel="Copy Mac worker install and identity commands" />
             </li>
             <li className="space-y-2">
               <h3 className="font-semibold text-[#153c32]">Enroll the Mac and start sharing</h3>
@@ -878,8 +881,8 @@ function EnrollNodeForm({ formRef, onEnrolled }) {
               <strong>Manual worker commands.</strong> Install Git as well. Use a Python virtual environment if your OS manages system Python packages. Run the commands on the machine you’re sharing.
             </p>
             <PlatformSnippet isWindows={isWindows} setIsWindows={setIsWindows}
-              unix={`python3 -m pip install "nodeva-worker @ git+https://github.com/flamekaiser007/Nodeva.git#subdirectory=worker"`}
-              windows={`py -3 -m pip install "nodeva-worker @ git+https://github.com/flamekaiser007/Nodeva.git#subdirectory=worker"`}
+              unix={`python3 -m pip install "${workerPackage}"`}
+              windows={`py -3 -m pip install "${workerPackage}"`}
             />
             <p className="text-xs text-neutral-500">
               Start Docker, then run this and paste its output below (the worker generates and

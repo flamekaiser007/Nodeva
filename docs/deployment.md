@@ -125,14 +125,14 @@ Install the worker and get its public identity. On macOS or Linux, run:
 ```sh
 python3 -m venv ~/.nodeva/worker-env
 source ~/.nodeva/worker-env/bin/activate
-python3 -m pip install "nodeva-worker @ git+https://github.com/flamekaiser007/Nodeva.git#subdirectory=worker"
+python3 -m pip install "nodeva-worker @ git+https://github.com/flamekaiser007/Nodeva.git@43a3f45fedf09bee4d3748e251244375ae0c76b8#subdirectory=worker"
 nodeva-identity
 ```
 
 On Windows, run this in PowerShell:
 
 ```powershell
-py -3 -m pip install "nodeva-worker @ git+https://github.com/flamekaiser007/Nodeva.git#subdirectory=worker"
+py -3 -m pip install "nodeva-worker @ git+https://github.com/flamekaiser007/Nodeva.git@43a3f45fedf09bee4d3748e251244375ae0c76b8#subdirectory=worker"
 nodeva-identity
 ```
 
