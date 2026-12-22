@@ -437,8 +437,10 @@ test('enrollment starts with compact setup options and visible machine details',
   expect(screen.getByText('sudo adduser "$USER" kvm')).toBeVisible()
   fireEvent.click(macSetup)
   expect(screen.getByText('Python 3.11 or newer with pip')).toBeVisible()
-  expect(screen.getByText('Git')).toBeVisible()
-  expect(screen.getByText(/Docker Desktop for your Mac/)).toBeVisible()
+  expect(screen.getByRole('heading', { name: 'Install Python and Git' })).toBeVisible()
+  expect(screen.getByText('docker info', { exact: true })).toBeVisible()
+  expect(screen.getByText(/^python3\.13 -m venv/)).toBeVisible()
+  expect(screen.getByRole('heading', { name: 'Install the worker and get your public identity' })).toBeVisible()
   expect(screen.getByText('brew install --cask docker-desktop')).toBeVisible()
   const dockerFallback = screen.getByText('Download a Docker Desktop installer without Homebrew')
   expect(dockerFallback.closest('details')).not.toHaveAttribute('open')
@@ -451,7 +453,6 @@ test('enrollment starts with compact setup options and visible machine details',
   expect(screen.getByText(/python3 -m pip install .*nodeva-worker/)).toBeInTheDocument()
   // The things a provider should never have to do to list a machine.
   expect(screen.queryByText(/git clone/)).not.toBeInTheDocument()
-  expect(screen.getByText(/^python3\.13 -m venv/)).not.toBeVisible()
   expect(screen.queryByText(/sys\.path/)).not.toBeInTheDocument()
 })
 

@@ -822,36 +822,49 @@ function EnrollNodeForm({ formRef, onEnrolled }) {
         </details>
         <details name="provider-setup" className="provider-disclosure rounded-xl border border-[#dbe5df] bg-[#f3f8f4] p-3 text-sm text-[#284b3c]">
           <summary className="cursor-pointer font-semibold text-[#153c32]">Mac setup requirements</summary>
-          <p className="mt-1">Apple chip and Intel Macs use the manual worker for CPU sharing. Install these on the Mac you want to share:</p>
-          <ul className="mt-2 list-disc space-y-1 pl-5">
-            <li>Python 3.11 or newer with pip</li>
-            <li>Git</li>
-            <li>Docker Desktop for your Mac’s chip. Open it and wait for Docker to start.</li>
-          </ul>
-          <div className="mt-3 grid gap-2 rounded-lg border border-[#dbe5df] bg-white p-3">
-            <h3 className="font-semibold text-[#153c32]">Install Docker Desktop with Homebrew</h3>
-            <p>With <a href="https://brew.sh/" className="font-medium underline">Homebrew</a> installed, run this in Terminal.</p>
-            <CommandSnippet command="brew install --cask docker-desktop" copyLabel="Copy Homebrew Docker install command" />
-          </div>
-          <details className="provider-disclosure mt-2 rounded-lg border border-[#dbe5df] p-3">
-            <summary className="font-semibold text-[#153c32]">Download a Docker Desktop installer without Homebrew</summary>
-            <p className="mt-2">Check your chip in Apple menu → About This Mac. Open the matching <code>.dmg</code> and drag Docker to Applications.</p>
-            <div className="mt-2 flex flex-wrap gap-2">
-              <a href="https://desktop.docker.com/mac/main/arm64/Docker.dmg" aria-label="Download Docker Desktop for Apple chip"
-                className="rounded-lg border border-[#baccbf] px-3 py-2 font-medium text-[#153c32] hover:bg-emerald-50">Apple silicon (.dmg)</a>
-              <a href="https://desktop.docker.com/mac/main/amd64/Docker.dmg" aria-label="Download Docker Desktop for Intel chip"
-                className="rounded-lg border border-[#baccbf] px-3 py-2 font-medium text-[#153c32] hover:bg-emerald-50">Intel (.dmg)</a>
-            </div>
-          </details>
-          <p className="mt-3 text-xs">Open Docker Desktop from Applications and finish its first-launch setup. In Terminal, run <code>docker info</code> and check for a <strong>Server Version</strong> before setting up the worker.</p>
-          <details className="provider-disclosure mt-2 rounded-lg border border-[#dbe5df] p-3">
-            <summary className="font-semibold text-[#153c32]">Set up Python and Git with Homebrew</summary>
-            <div className="mt-2 grid gap-2">
+          <p className="mt-2">Follow these steps on the Mac you want to share. Run the commands in the same Terminal window and wait for each step to finish.</p>
+          <ol className="mt-3 list-decimal space-y-4 pl-5 marker:font-semibold">
+            <li className="space-y-2">
+              <h3 className="font-semibold text-[#153c32]">Install Docker Desktop</h3>
+              <p>Docker runs renters’ CPU jobs. If Docker Desktop is already installed, go to step 2. With <a href="https://brew.sh/" className="font-medium underline">Homebrew</a>, install it with this command.</p>
+              <CommandSnippet command="brew install --cask docker-desktop" copyLabel="Copy Homebrew Docker install command" />
+              <details className="provider-disclosure rounded-lg border border-[#dbe5df] p-3">
+                <summary className="font-semibold text-[#153c32]">Download a Docker Desktop installer without Homebrew</summary>
+                <p className="mt-2">Check your chip in Apple menu → About This Mac. Open the matching <code>.dmg</code> and drag Docker to Applications.</p>
+                <div className="mt-2 flex flex-wrap gap-2">
+                  <a href="https://desktop.docker.com/mac/main/arm64/Docker.dmg" aria-label="Download Docker Desktop for Apple chip"
+                    className="rounded-lg border border-[#baccbf] px-3 py-2 font-medium text-[#153c32] hover:bg-emerald-50">Apple silicon (.dmg)</a>
+                  <a href="https://desktop.docker.com/mac/main/amd64/Docker.dmg" aria-label="Download Docker Desktop for Intel chip"
+                    className="rounded-lg border border-[#baccbf] px-3 py-2 font-medium text-[#153c32] hover:bg-emerald-50">Intel (.dmg)</a>
+                </div>
+              </details>
+            </li>
+            <li className="space-y-2">
+              <h3 className="font-semibold text-[#153c32]">Open Docker and check it’s ready</h3>
+              <p>Open Docker Desktop from Applications and finish its first-launch setup. Run this in Terminal. Continue when you see <strong>Server Version</strong> without an error.</p>
+              <CommandSnippet command="docker info" copyLabel="Copy Docker check command" />
+            </li>
+            <li className="space-y-2">
+              <h3 className="font-semibold text-[#153c32]">Install Python and Git</h3>
+              <p>Python runs the worker and Git downloads it. If you already have <strong>Python 3.11 or newer with pip</strong> and <strong>Git</strong>, skip this command.</p>
               <CommandSnippet command="brew install python@3.13 git" copyLabel="Copy Homebrew Python and Git install command" />
-              <p className="text-xs">Before installing the worker, create and activate a Python environment in the same Terminal.</p>
-              <CommandSnippet command={'python3.13 -m venv "$HOME/.nodeva-venv"\nsource "$HOME/.nodeva-venv/bin/activate"'} copyLabel="Copy Python environment commands" />
-            </div>
-          </details>
+            </li>
+            <li className="space-y-2">
+              <h3 className="font-semibold text-[#153c32]">Create and activate the worker’s Python environment</h3>
+              <p>The first line creates a folder for NODEVA’s Python packages. The second tells this Terminal to use it. If you installed a different supported Python version, replace <code>python3.13</code> with the command for that version.</p>
+              <CommandSnippet command={'python3.13 -m venv "$HOME/.nodeva-venv" &&\nsource "$HOME/.nodeva-venv/bin/activate"'} copyLabel="Copy Python environment commands" />
+              <p className="text-xs">In a new Terminal window, run the <code>source</code> line again before starting the worker.</p>
+            </li>
+            <li className="space-y-2">
+              <h3 className="font-semibold text-[#153c32]">Install the worker and get your public identity</h3>
+              <p>The first line installs the worker. After it succeeds, the second prints the public identity for this Mac.</p>
+              <CommandSnippet command={`python -m pip install "nodeva-worker @ git+https://github.com/flamekaiser007/Nodeva.git#subdirectory=worker" &&\nnodeva-identity`} copyLabel="Copy Mac worker install and identity commands" />
+            </li>
+            <li className="space-y-2">
+              <h3 className="font-semibold text-[#153c32]">Enroll the Mac and start sharing</h3>
+              <p>Paste the output into <strong>Public identity</strong> below, set your price and availability, then select <strong>Enroll this machine</strong>. In <strong>My Machines</strong>, copy the <strong>Manual worker command</strong> from the new machine’s card and run it in the same Terminal. Keep Docker Desktop and the worker running while you share.</p>
+            </li>
+          </ol>
         </details>
         <details name="provider-setup" className="provider-disclosure rounded-xl border border-[#dbe5df] p-3 text-sm text-neutral-600">
           <summary className="cursor-pointer font-semibold text-[#153c32]">Manual worker setup for Windows, Linux, and macOS</summary>
@@ -859,7 +872,7 @@ function EnrollNodeForm({ formRef, onEnrolled }) {
             <ul className="list-disc space-y-1 pl-5">
               <li><strong>Windows.</strong> Install Python 3.11+ and start Docker Desktop in Linux-container mode. Use the Windows commands below in PowerShell.</li>
               <li><strong>Linux.</strong> Install Python 3.11+ and start Docker Engine. Run the worker from an account that can access Docker.</li>
-            <li><strong>macOS.</strong> Follow the Mac setup requirements above, then run the macOS / Linux commands below in Terminal.</li>
+              <li><strong>macOS.</strong> Open Mac setup requirements above for the full walkthrough.</li>
             </ul>
             <p className="text-xs text-neutral-600">
               <strong>Manual worker commands.</strong> Install Git as well. Use a Python virtual environment if your OS manages system Python packages. Run the commands on the machine you’re sharing.
