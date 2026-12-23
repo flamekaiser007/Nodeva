@@ -1,0 +1,43 @@
+name: Windows Share Compute terminal check
+on:
+  push:
+    branches: [codex/windows-terminal-qa]
+    paths: [.github/workflows/windows-terminal-qa.yml]
+permissions: {}
+jobs:
+  terminal:
+    runs-on: windows-2025
+    timeout-minutes: 10
+    steps:
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - name: Create the virtual environment and install the published worker revision
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          git --version
+          if ($LASTEXITCODE -ne 0) { throw 'Git is unavailable.' }
+          py -3.13 -m venv "$HOME\.nodeva-venv"
+          if ($LASTEXITCODE -ne 0) { throw 'Virtual environment creation failed.' }
+          & "$HOME\.nodeva-venv\Scripts\python.exe" --version
+          if ($LASTEXITCODE -ne 0) { throw 'The virtual environment interpreter failed.' }
+          & "$HOME\.nodeva-venv\Scripts\python.exe" -m pip install "nodeva-worker @ git+https://github.com/flamekaiser007/Nodeva.git@43a3f45fedf09bee4d3748e251244375ae0c76b8#subdirectory=worker"
+          if ($LASTEXITCODE -ne 0) { throw 'Worker installation failed.' }
+      - name: Generate the enrollment identity and check the worker entry point
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $identity = & "$HOME\.nodeva-venv\Scripts\nodeva-identity.exe" | ConvertFrom-Json
+          if ($LASTEXITCODE -ne 0 -or $identity.public_key_hex -notmatch '^[0-9a-f]{64}$') {
+            throw 'The enrollment command did not return a valid public identity.'
+          }
+          $existing = & "$HOME\.nodeva-venv\Scripts\nodeva-identity.exe" | ConvertFrom-Json
+          if ($LASTEXITCODE -ne 0 -or $existing.public_key_hex -ne $identity.public_key_hex) {
+            throw 'The enrollment command failed to reuse the machine identity.'
+          }
+          $worker = "$HOME\.nodeva-venv\Scripts\nodeva-worker.exe"
+          if (-not (Test-Path $worker)) { throw 'The expected wrapper executable is missing.' }
+          & $worker --node-id 'test-node' --price-paise-hr 100 --url 'ws://localhost:3100/worker' --help
+          if ($LASTEXITCODE -ne 0) { throw 'Worker CLI failed.' }
+          Write-Host 'Windows virtual environment, worker installation, identity generation and CLI passed.'
