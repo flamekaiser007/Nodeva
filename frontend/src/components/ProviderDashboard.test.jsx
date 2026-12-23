@@ -426,6 +426,8 @@ test('enrollment starts with compact setup options and visible machine details',
   expect(appSetup.closest('details')).not.toHaveAttribute('open')
   expect(macSetup.closest('details')).not.toHaveAttribute('open')
   fireEvent.click(appSetup)
+  expect(screen.getByText('./NODEVA-Provider', { exact: true })).toBeVisible()
+  expect(screen.getByRole('heading', { name: 'Check that jobs can run' })).toBeVisible()
   expect(screen.getAllByRole('link', { name: /Download NODEVA Provider for/ }).map((link) => link.href.split('/').at(-1))).toEqual([
     'NODEVA-Provider-Windows-x64.zip',
     'NODEVA-Provider-Linux-x86_64.tar.gz',

@@ -782,43 +782,65 @@ function EnrollNodeForm({ formRef, onEnrolled }) {
       <div className="grid min-w-0 gap-2">
         <details name="provider-setup" className="provider-disclosure rounded-xl border border-[#dbe5df] bg-[#f3f8f4] p-3 text-sm text-[#284b3c]">
           <summary className="cursor-pointer font-semibold text-[#153c32]">Windows &amp; Linux setup</summary>
-          <p className="mt-1">Choose a CPU-sharing preview for your computer. The launcher sets up Python and the container engine inside its managed Linux environment.</p>
-          <div className="mt-3 grid grid-cols-2 gap-2" aria-label="Provider preview downloads">
-            {[
-              ['Windows x64', 'NODEVA-Provider-Windows-x64.zip'],
-              ['Linux x64', 'NODEVA-Provider-Linux-x86_64.tar.gz'],
-            ].map(([platform, filename]) => (
-              <a key={filename} href={`https://github.com/flamekaiser007/Nodeva/releases/download/provider-preview-v0.1.1/${filename}`}
-                className="flex min-h-11 items-center justify-center gap-2 rounded-lg border border-[#baccbf] bg-white px-2 py-2 text-center text-xs font-semibold text-[#153c32] hover:bg-emerald-50 sm:text-sm"
-                aria-label={`Download NODEVA Provider for ${platform}`}>
-                <span aria-hidden="true">↓</span>{platform}
-              </a>
-            ))}
-          </div>
-          <p className="mt-2 text-xs">These previews support CPU jobs.</p>
-          <details className="mt-3 rounded-lg border border-[#dbe5df] bg-white p-3">
-            <summary className="cursor-pointer font-semibold text-[#153c32]">Admin access or virtualization errors</summary>
-            <div className="mt-3 grid gap-3">
-              <div className="grid gap-2">
-                <h3 className="font-semibold">Windows · Enable WSL 2</h3>
-                <p>Run <code>Start-NODEVA.cmd</code> and choose setup. If it asks to enable WSL 2, enter <code>y</code> and approve the Windows administrator prompt. Restart if Windows asks, then reopen NODEVA Provider.</p>
-                <p>To enable WSL yourself, open PowerShell with <strong>Run as administrator</strong> and run:</p>
-                <CommandSnippet command="wsl --install --no-distribution" copyLabel="Copy WSL install command" />
+          <p className="mt-2">Follow these steps on the computer you want to share. The launcher sets up Python and the container engine for CPU jobs.</p>
+          <ol className="mt-3 list-decimal space-y-4 pl-5 marker:font-semibold">
+            <li className="space-y-2">
+              <h3 className="font-semibold text-[#153c32]">Download and extract NODEVA Provider</h3>
+              <p>Choose the package for your operating system and extract it.</p>
+              <div className="grid grid-cols-2 gap-2" aria-label="Provider preview downloads">
+                {[
+                  ['Windows x64', 'NODEVA-Provider-Windows-x64.zip'],
+                  ['Linux x64', 'NODEVA-Provider-Linux-x86_64.tar.gz'],
+                ].map(([platform, filename]) => (
+                  <a key={filename} href={`https://github.com/flamekaiser007/Nodeva/releases/download/provider-preview-v0.1.1/${filename}`}
+                    className="flex min-h-11 items-center justify-center gap-2 rounded-lg border border-[#baccbf] bg-white px-2 py-2 text-center text-xs font-semibold text-[#153c32] hover:bg-emerald-50 sm:text-sm"
+                    aria-label={`Download NODEVA Provider for ${platform}`}>
+                    <span aria-hidden="true">↓</span>{platform}
+                  </a>
+                ))}
               </div>
-              <div className="grid gap-2 border-t border-[#dbe5df] pt-3">
-                <h3 className="font-semibold">Ubuntu and Debian · QEMU and KVM permissions</h3>
-                <p>If setup asks to install QEMU and OpenSSH, enter <code>y</code> and provide your Linux password when <code>sudo</code> prompts.</p>
-                <p>If you see <code>/dev/kvm</code> permission denied, use <code>ls -l /dev/kvm</code> to check the device’s group. If it belongs to <code>kvm</code>, run this as the user who will share compute:</p>
-                <CommandSnippet command={'sudo adduser "$USER" kvm'} copyLabel="Copy KVM permissions command" />
-                <p>Sign out of Linux and back in, then retry setup.</p>
-              </div>
-              <p className="text-xs">If you lack administrator or sudo access, ask your IT administrator to approve setup or grant KVM access.</p>
-            </div>
-          </details>
-          <ol className="mt-2 list-decimal space-y-1 pl-5">
-            <li>Open the app or launcher on the computer you’re sharing. Choose the setup option and copy its public identity.</li>
-            <li>Paste the copied identity below, set the hourly price and availability, and enroll the machine.</li>
-            <li>Open <strong>Worker identity and controls</strong> on the machine’s card. Enter its Node ID and price in paise per hour in the app, then click <strong>Start sharing</strong>.</li>
+            </li>
+            <li className="space-y-2">
+              <h3 className="font-semibold text-[#153c32]">Open the launcher</h3>
+              <p><strong>Windows.</strong> Open <code>Start-NODEVA.cmd</code> in the extracted folder.</p>
+              <p><strong>Linux.</strong> Open Terminal in the extracted <code>NODEVA-Provider</code> folder and run this command.</p>
+              <CommandSnippet command="./NODEVA-Provider" copyLabel="Copy Linux launcher command" />
+            </li>
+            <li className="space-y-2">
+              <h3 className="font-semibold text-[#153c32]">Set up the worker and get its public identity</h3>
+              <p>Choose option <strong>1</strong> and wait for setup to finish. Windows copies the public identity to your clipboard. On Linux, copy the JSON printed in Terminal.</p>
+              <details className="mt-3 rounded-lg border border-[#dbe5df] bg-white p-3">
+                <summary className="cursor-pointer font-semibold text-[#153c32]">Admin access or virtualization errors</summary>
+                <div className="mt-3 grid gap-3">
+                  <div className="grid gap-2">
+                    <h3 className="font-semibold">Windows · Enable WSL 2</h3>
+                    <p>If setup asks to enable WSL 2, enter <code>y</code> and approve the Windows administrator prompt. Restart if Windows asks, then reopen NODEVA Provider and choose option 1 again.</p>
+                    <p>To enable WSL yourself, open PowerShell with <strong>Run as administrator</strong> and run this command.</p>
+                    <CommandSnippet command="wsl --install --no-distribution" copyLabel="Copy WSL install command" />
+                  </div>
+                  <div className="grid gap-2 border-t border-[#dbe5df] pt-3">
+                    <h3 className="font-semibold">Ubuntu and Debian · QEMU and KVM permissions</h3>
+                    <p>If setup asks to install QEMU and OpenSSH, enter <code>y</code> and provide your Linux password when <code>sudo</code> prompts.</p>
+                    <p>If you see <code>/dev/kvm</code> permission denied, use <code>ls -l /dev/kvm</code> to check the device’s group. If it belongs to <code>kvm</code>, run this as the user who will share compute.</p>
+                    <CommandSnippet command={'sudo adduser "$USER" kvm'} copyLabel="Copy KVM permissions command" />
+                    <p>Sign out of Linux and back in, then retry setup.</p>
+                  </div>
+                  <p className="text-xs">If you lack administrator or sudo access, ask your IT administrator to approve setup or grant KVM access.</p>
+                </div>
+              </details>
+            </li>
+            <li className="space-y-2">
+              <h3 className="font-semibold text-[#153c32]">Enroll the machine</h3>
+              <p>Paste the identity into <strong>Public identity</strong> below. Set your hourly price and booking window, then select <strong>Enroll this machine</strong>.</p>
+            </li>
+            <li className="space-y-2">
+              <h3 className="font-semibold text-[#153c32]">Start sharing</h3>
+              <p>In <strong>My Machines</strong>, open <strong>Worker identity and controls</strong> on the new machine’s card. Choose option <strong>2</strong> in the launcher and enter the Node ID and hourly price in paise shown on the card.</p>
+            </li>
+            <li className="space-y-2">
+              <h3 className="font-semibold text-[#153c32]">Check that jobs can run</h3>
+              <p>Wait for the machine to connect. Then open <strong>Worker diagnostics</strong> and select <strong>Run container test</strong> to check that the worker can run a small CPU job.</p>
+            </li>
           </ol>
           <a href="https://github.com/flamekaiser007/Nodeva/blob/codex/public-deployment/worker/provider/README.md"
             className="mt-2 inline-block font-semibold text-[#245943] underline underline-offset-2">Read the provider preview setup guide</a>
