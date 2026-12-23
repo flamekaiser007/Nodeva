@@ -9,6 +9,33 @@ const rupees = new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'IN
 // Keep manual installs on the worker revision tested with the deployed backend.
 const workerPackage = 'nodeva-worker @ git+https://github.com/flamekaiser007/Nodeva.git@43a3f45fedf09bee4d3748e251244375ae0c76b8#subdirectory=worker'
 
+const terminalSetups = [
+  {
+    platform: 'Windows',
+    shell: 'PowerShell',
+    dockerName: 'Docker Desktop',
+    dockerHelp: 'If WSL 2 is missing, enable it first. Install Docker Desktop with WinGet, then open it and finish setup with the WSL 2 backend and Linux containers.',
+    dockerCommands: 'winget install --exact --id Docker.DockerDesktop --source winget',
+    tools: 'winget install --exact --id Python.Python.3.13 --source winget\nwinget install --exact --id Git.Git --source winget',
+    toolsHelp: 'Skip the Python command if you already have Python 3.13, and the Git command if Git is installed. Reopen PowerShell after installation so it can find both tools.',
+    environment: 'py -3.13 -m venv "$HOME\\.nodeva-venv"',
+    install: '& "$HOME\\.nodeva-venv\\Scripts\\python.exe" -m pip install',
+    identity: '& "$HOME\\.nodeva-venv\\Scripts\\nodeva-identity.exe"',
+  },
+  {
+    platform: 'Linux',
+    shell: 'Bash',
+    dockerName: 'Docker Engine',
+    dockerHelp: 'On Ubuntu 24.04 or Debian 12 and newer, run these commands if Docker Engine is missing. Other distributions use their own package manager.',
+    dockerCommands: 'sudo apt update && sudo apt install docker.io && sudo systemctl enable --now docker',
+    tools: 'sudo apt update && sudo apt install python3 python3-venv git',
+    toolsHelp: 'These commands use apt. Make sure python3 --version reports Python 3.11 or newer.',
+    environment: 'python3 -m venv "$HOME/.nodeva-venv" &&\nsource "$HOME/.nodeva-venv/bin/activate"',
+    install: 'python -m pip install',
+    identity: 'nodeva-identity',
+  },
+]
+
 function paise(p) { return rupees.format(p / 100) }
 
 // Mirrors GET /providers/me/dashboard exactly -- one fetch, one render.
@@ -435,7 +462,7 @@ function NodeCard({ node, onRetired, onSchedule }) {
   --node-id ${node.node_id} \\
   --price-paise-hr ${node.price_paise_hr} \\
   --url ${workerWsUrl()}`}
-            windows={`nodeva-worker --node-id ${node.node_id} --price-paise-hr ${node.price_paise_hr} --url ${workerWsUrl()}`}
+            windows={`$worker = "$HOME\\.nodeva-venv\\Scripts\\nodeva-worker.exe"\nif (-not (Test-Path $worker)) { $worker = "nodeva-worker" }\n& $worker --node-id ${node.node_id} --price-paise-hr ${node.price_paise_hr} --url ${workerWsUrl()}`}
           />
         </div>
       )}
@@ -780,8 +807,9 @@ function EnrollNodeForm({ formRef, onEnrolled }) {
         <p className="mt-1 text-sm text-neutral-600">Set up the worker on the machine you’re sharing, then paste its public identity.</p>
       </div>
       <div className="grid min-w-0 gap-2">
-        <details name="provider-setup" className="provider-disclosure rounded-xl border border-[#dbe5df] bg-[#f3f8f4] p-3 text-sm text-[#284b3c]">
-          <summary className="cursor-pointer font-semibold text-[#153c32]">Windows &amp; Linux setup</summary>
+        {terminalSetups.map((setup) => <TerminalSetup key={setup.platform} setup={setup} />)}
+        <details name="provider-setup" className="provider-disclosure rounded-xl border border-[#dbe5df] p-3 text-sm text-[#284b3c]">
+          <summary className="cursor-pointer font-semibold text-[#153c32]">Windows &amp; Linux packaged setup</summary>
           <p className="mt-2">Follow these steps on the computer you want to share. The launcher sets up Python and the container engine for CPU jobs.</p>
           <ol className="mt-3 list-decimal space-y-4 pl-5 marker:font-semibold">
             <li className="space-y-2">
@@ -1000,6 +1028,67 @@ function PlatformSnippet({ unix, windows, isWindows, setIsWindows }) {
       </div>
       <CommandSnippet command={command} />
     </div>
+  )
+}
+
+function TerminalSetup({ setup }) {
+  const { platform, shell, dockerName, dockerHelp, dockerCommands, tools, toolsHelp, environment, install, identity } = setup
+  const windows = platform === 'Windows'
+  const dockerCheck = windows ? "docker info --format '{{.OSType}} {{.ServerVersion}}'" : 'docker info'
+  const installWorker = `${install} "${workerPackage}"`
+  const workerCommands = windows
+    ? `${installWorker}\nif ($LASTEXITCODE -eq 0) { ${identity} }`
+    : `${installWorker} &&\n${identity}`
+
+  return (
+    <details name="provider-setup" className="provider-disclosure rounded-xl border border-[#dbe5df] bg-[#f3f8f4] p-3 text-sm text-[#284b3c]">
+      <summary className="font-semibold text-[#153c32]">{platform} terminal setup</summary>
+      <p className="mt-2">Follow these steps on the computer you want to share. Run each block in {shell} and wait for it to finish.</p>
+      <ol className="mt-3 list-decimal space-y-4 pl-5 marker:font-semibold">
+        <li className="space-y-2">
+          <h3 className="font-semibold">Install {dockerName}</h3>
+          <p>{dockerHelp} If Docker is already running, go to step 2.</p>
+          {windows && <details className="provider-disclosure rounded-lg border border-[#dbe5df] p-3">
+            <summary className="font-semibold">Enable WSL 2 if needed</summary>
+            <p className="mt-2">Run this in PowerShell as administrator. Restart if prompted before installing Docker.</p>
+            <CommandSnippet command="wsl --install --no-distribution" copyLabel="Copy Windows WSL setup command" />
+          </details>}
+          <CommandSnippet command={dockerCommands} copyLabel={`Copy ${platform} Docker install command`} />
+        </li>
+        <li className="space-y-2">
+          <h3 className="font-semibold">Check Docker is ready</h3>
+          <p>{windows ? 'Reopen PowerShell after installation. Continue when the command prints linux and a server version.' : 'Continue when Docker shows a Server Version without an error.'}</p>
+          <CommandSnippet command={dockerCheck} copyLabel={`Copy ${platform} Docker check command`} />
+          {!windows && <details className="provider-disclosure rounded-lg border border-[#dbe5df] p-3">
+            <summary className="font-semibold">Docker socket permission denied</summary>
+            <p className="mt-2">On a machine you administer, this grants the current user access to the system Docker daemon. The Docker group grants root-level privileges. Sign out and back in before retrying the check.</p>
+            <CommandSnippet command={'sudo usermod -aG docker "$USER"'} copyLabel="Copy Linux Docker permission command" />
+          </details>}
+        </li>
+        <li className="space-y-2">
+          <h3 className="font-semibold">Install Python and Git</h3>
+          <p>{toolsHelp}</p>
+          <CommandSnippet command={tools} copyLabel={`Copy ${platform} Python and Git commands`} />
+        </li>
+        <li className="space-y-2">
+          <h3 className="font-semibold">Create the worker’s Python environment</h3>
+          <p>{windows ? 'This creates a folder for NODEVA’s Python packages. The next step uses Python from that folder.' : 'The first line creates a folder for NODEVA’s Python packages. The second tells this Terminal to use it.'}</p>
+          <CommandSnippet command={environment} copyLabel={`Copy ${platform} Python environment commands`} />
+        </li>
+        <li className="space-y-2">
+          <h3 className="font-semibold">Install the worker and get your public identity</h3>
+          <p>This installs the worker and prints the public identity you’ll paste into NODEVA.</p>
+          <CommandSnippet command={workerCommands} copyLabel={`Copy ${platform} worker install and identity commands`} />
+        </li>
+        <li className="space-y-2">
+          <h3 className="font-semibold">Enroll the machine and start sharing</h3>
+          <p>Paste the output into <strong>Public identity</strong> below, set your price and availability, then select <strong>Enroll this machine</strong>. In <strong>My Machines</strong>, copy the <strong>Manual worker command</strong> from the new machine’s card using the {windows ? 'Windows' : 'macOS / Linux'} option. Run it in the same {shell} window.</p>
+          {!windows && <p>In a new Terminal, run <code>source "$HOME/.nodeva-venv/bin/activate"</code> before starting the worker.</p>}
+          <p>When the machine connects, open a second {shell} window and download the image used by the container test. Then select <strong>Worker diagnostics → Run container test</strong>.</p>
+          <CommandSnippet command="docker pull alpine:3.20" copyLabel={`Copy ${platform} container test image command`} />
+        </li>
+      </ol>
+    </details>
   )
 }
 

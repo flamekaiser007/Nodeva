@@ -1,5 +1,5 @@
 import { test, expect, vi } from 'vitest'
-import { render, screen, fireEvent, waitFor } from '@testing-library/react'
+import { render, screen, fireEvent, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import ProviderDashboard from './ProviderDashboard'
 
@@ -421,10 +421,16 @@ test('enrollment starts with compact setup options and visible machine details',
   expect(screen.getByRole('form', { name: 'Enroll a machine' })).toHaveFocus()
   expect(screen.getByLabelText('Public identity')).toBeVisible()
   expect(screen.getByRole('group', { name: 'Pricing and availability' })).toBeVisible()
-  const appSetup = screen.getByText('Windows & Linux setup')
+  const appSetup = screen.getByText('Windows & Linux packaged setup')
   const macSetup = screen.getByText('Mac setup requirements')
   expect(appSetup.closest('details')).not.toHaveAttribute('open')
   expect(macSetup.closest('details')).not.toHaveAttribute('open')
+  fireEvent.click(screen.getByText('Windows terminal setup'))
+  expect(screen.getByText(/^winget install --exact --id Docker\.DockerDesktop/)).toBeVisible()
+  expect(screen.getByText(/^py -3\.13 -m venv/)).toBeVisible()
+  fireEvent.click(screen.getByText('Linux terminal setup'))
+  expect(screen.getByText(/^sudo apt update && sudo apt install docker\.io/)).toBeVisible()
+  expect(screen.getByText(/^python3 -m venv/)).toBeVisible()
   fireEvent.click(appSetup)
   expect(screen.getByText('./NODEVA-Provider', { exact: true })).toBeVisible()
   expect(screen.getByRole('heading', { name: 'Check that jobs can run' })).toBeVisible()
@@ -435,14 +441,14 @@ test('enrollment starts with compact setup options and visible machine details',
   const permissions = screen.getByText('Admin access or virtualization errors')
   expect(permissions.closest('details')).not.toHaveAttribute('open')
   fireEvent.click(permissions)
-  expect(screen.getByText('wsl --install --no-distribution')).toBeVisible()
+  expect(within(permissions.closest('details')).getByText('wsl --install --no-distribution')).toBeVisible()
   expect(screen.getByText('sudo adduser "$USER" kvm')).toBeVisible()
   fireEvent.click(macSetup)
   expect(screen.getByText('Python 3.11 or newer with pip')).toBeVisible()
-  expect(screen.getByRole('heading', { name: 'Install Python and Git' })).toBeVisible()
-  expect(screen.getByText('docker info', { exact: true })).toBeVisible()
+  expect(within(macSetup.closest('details')).getByRole('heading', { name: 'Install Python and Git' })).toBeVisible()
+  expect(within(macSetup.closest('details')).getByText('docker info', { exact: true })).toBeVisible()
   expect(screen.getByText(/^python3\.13 -m venv/)).toBeVisible()
-  expect(screen.getByRole('heading', { name: 'Install the worker and get your public identity' })).toBeVisible()
+  expect(within(macSetup.closest('details')).getByRole('heading', { name: 'Install the worker and get your public identity' })).toBeVisible()
   expect(screen.getByText('brew install --cask docker-desktop')).toBeVisible()
   const dockerFallback = screen.getByText('Download a Docker Desktop installer without Homebrew')
   expect(dockerFallback.closest('details')).not.toHaveAttribute('open')
