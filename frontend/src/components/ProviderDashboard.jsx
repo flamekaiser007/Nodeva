@@ -9,13 +9,20 @@ const rupees = new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'IN
 // Keep manual installs on the worker revision tested with the deployed backend.
 const workerPackage = 'nodeva-worker @ git+https://github.com/flamekaiser007/Nodeva.git@43a3f45fedf09bee4d3748e251244375ae0c76b8#subdirectory=worker'
 
+const macDockerInstallers = [
+  { label: 'Apple silicon (.dmg)', url: 'https://desktop.docker.com/mac/main/arm64/Docker.dmg' },
+  { label: 'Intel (.dmg)', url: 'https://desktop.docker.com/mac/main/amd64/Docker.dmg' },
+]
+
 const terminalSetups = [
   {
     platform: 'Windows',
     shell: 'PowerShell',
-    dockerName: 'Docker Desktop',
-    dockerHelp: 'If WSL 2 is missing, enable it first. Install Docker Desktop with WinGet, then open it and finish setup with the WSL 2 backend and Linux containers.',
-    dockerCommands: 'winget install --exact --id Docker.DockerDesktop --source winget',
+    dockerHelp: 'Open the installer and select the WSL 2 backend if prompted. Start Docker Desktop in Linux containers mode. If Windows asks you to enable WSL 2, see the help below.',
+    dockerInstallers: [
+      { label: 'Windows x64 (.exe)', url: 'https://desktop.docker.com/win/main/amd64/Docker%20Desktop%20Installer.exe' },
+      { label: 'Windows Arm (.exe, Early Access)', url: 'https://desktop.docker.com/win/main/arm64/Docker%20Desktop%20Installer.exe' },
+    ],
     tools: 'winget install --exact --id Python.Python.3.13 --source winget\nwinget install --exact --id Git.Git --source winget',
     toolsHelp: 'Skip the Python command if you already have Python 3.13, and the Git command if Git is installed. Reopen PowerShell after installation so it can find both tools.',
     environment: 'py -3.13 -m venv "$HOME\\.nodeva-venv"',
@@ -25,11 +32,14 @@ const terminalSetups = [
   {
     platform: 'Linux',
     shell: 'Bash',
-    dockerName: 'Docker Engine',
-    dockerHelp: 'On Ubuntu 24.04 or Debian 12 and newer, run these commands if Docker Engine is missing. Other distributions use their own package manager.',
-    dockerCommands: 'sudo apt update && sudo apt install docker.io && sudo systemctl enable --now docker',
+    dockerHelp: 'Download the Docker Desktop package for your x86-64 distribution. Follow Docker’s setup guide, then open Docker Desktop. You can also use an existing Docker Engine installation.',
+    dockerInstallers: [
+      { label: 'Ubuntu / Debian (.deb)', url: 'https://desktop.docker.com/linux/main/amd64/docker-desktop-amd64.deb' },
+      { label: 'Fedora (.rpm)', url: 'https://desktop.docker.com/linux/main/amd64/docker-desktop-x86_64.rpm' },
+      { label: 'RHEL (.rpm)', url: 'https://desktop.docker.com/linux/main/amd64/docker-desktop-x86_64-rhel.rpm' },
+    ],
     tools: 'sudo apt update && sudo apt install python3 python3-venv git',
-    toolsHelp: 'These commands use apt. Make sure python3 --version reports Python 3.11 or newer.',
+    toolsHelp: 'Use these commands on Ubuntu or Debian. On other distributions, use your package manager to install Python with pip and venv, plus Git. Make sure python3 --version reports Python 3.11 or newer.',
     environment: 'python3 -m venv "$HOME/.nodeva-venv" &&\nsource "$HOME/.nodeva-venv/bin/activate"',
     install: 'python -m pip install',
     identity: 'nodeva-identity',
@@ -906,6 +916,18 @@ function PlatformSnippet({ unix, windows, isWindows, setIsWindows }) {
   )
 }
 
+function DockerInstallerLinks({ installers }) {
+  return (
+    <div className="flex flex-wrap gap-2">
+      {installers.map(({ label, url }) => (
+        <a key={url} href={url} className="inline-flex rounded-lg border border-[#baccbf] px-3 py-2 font-medium text-[#153c32] hover:bg-emerald-50">
+          {label}
+        </a>
+      ))}
+    </div>
+  )
+}
+
 function MacSetup() {
   return (
     <section aria-label="macOS setup" className="rounded-xl border border-[#dbe5df] bg-[#f3f8f4] p-3 text-sm text-[#284b3c]">
@@ -913,18 +935,8 @@ function MacSetup() {
       <ol className="mt-3 list-decimal space-y-4 pl-5 marker:font-semibold">
         <li className="space-y-2">
           <h3 className="font-semibold text-[#153c32]">Install Docker Desktop</h3>
-          <p>Docker runs renters’ CPU jobs. If Docker Desktop is already installed, go to step 2. With <a href="https://brew.sh/" className="font-medium underline">Homebrew</a>, install it with this command.</p>
-          <CommandSnippet command="brew install --cask docker-desktop" copyLabel="Copy Homebrew Docker install command" />
-          <details className="provider-disclosure rounded-lg border border-[#dbe5df] p-3">
-            <summary className="font-semibold text-[#153c32]">Download a Docker Desktop installer without Homebrew</summary>
-            <p className="mt-2">Check your chip in Apple menu → About This Mac. Open the matching <code>.dmg</code> and drag Docker to Applications.</p>
-            <div className="mt-2 flex flex-wrap gap-2">
-              <a href="https://desktop.docker.com/mac/main/arm64/Docker.dmg" aria-label="Download Docker Desktop for Apple chip"
-                className="rounded-lg border border-[#baccbf] px-3 py-2 font-medium text-[#153c32] hover:bg-emerald-50">Apple silicon (.dmg)</a>
-              <a href="https://desktop.docker.com/mac/main/amd64/Docker.dmg" aria-label="Download Docker Desktop for Intel chip"
-                className="rounded-lg border border-[#baccbf] px-3 py-2 font-medium text-[#153c32] hover:bg-emerald-50">Intel (.dmg)</a>
-            </div>
-          </details>
+          <p>Check your chip in Apple menu → About This Mac. Open the matching <code>.dmg</code> and drag Docker to Applications. If Docker Desktop is already installed, go to step 2.</p>
+          <DockerInstallerLinks installers={macDockerInstallers} />
         </li>
         <li className="space-y-2">
           <h3 className="font-semibold text-[#153c32]">Open Docker and check it’s ready</h3>
@@ -957,7 +969,7 @@ function MacSetup() {
 }
 
 function TerminalSetup({ setup }) {
-  const { platform, shell, dockerName, dockerHelp, dockerCommands, tools, toolsHelp, environment, install, identity } = setup
+  const { platform, shell, dockerHelp, dockerInstallers, tools, toolsHelp, environment, install, identity } = setup
   const windows = platform === 'Windows'
   const dockerCheck = windows ? "docker info --format '{{.OSType}} {{.ServerVersion}}'" : 'docker info'
   const installWorker = `${install} "${workerPackage}"`
@@ -970,14 +982,14 @@ function TerminalSetup({ setup }) {
       <p className="mt-2">Follow these steps on the computer you want to share. Run each block in {shell} and wait for it to finish.</p>
       <ol className="mt-3 list-decimal space-y-4 pl-5 marker:font-semibold">
         <li className="space-y-2">
-          <h3 className="font-semibold">Install {dockerName}</h3>
+          <h3 className="font-semibold">Install Docker Desktop</h3>
           <p>{dockerHelp} If Docker is already running, go to step 2.</p>
+          <DockerInstallerLinks installers={dockerInstallers} />
           {windows && <details className="provider-disclosure rounded-lg border border-[#dbe5df] p-3">
             <summary className="font-semibold">Enable WSL 2 if needed</summary>
-            <p className="mt-2">Run this in PowerShell as administrator. Restart if prompted before installing Docker.</p>
-            <CommandSnippet command="wsl --install --no-distribution" copyLabel="Copy Windows WSL setup command" />
+            <p className="mt-2">Follow <a href="https://learn.microsoft.com/en-us/windows/wsl/install" className="font-medium underline">Microsoft’s WSL setup guide</a>. Use a Windows administrator account and restart if prompted.</p>
           </details>}
-          <CommandSnippet command={dockerCommands} copyLabel={`Copy ${platform} Docker install command`} />
+          {!windows && <a href="https://docs.docker.com/desktop/setup/install/linux/" className="inline-block font-medium underline">Docker Desktop setup guide for Linux</a>}
         </li>
         <li className="space-y-2">
           <h3 className="font-semibold">Check Docker is ready</h3>
