@@ -29,7 +29,7 @@ const providerSteps = [
   { title: 'Check readiness', description: 'Start the worker using your machine’s setup option. In My Machines, check the connection and rentable capacity, then run the container test.' },
 ]
 
-export function PublicPage({ title, children, narrow = false, hero }) {
+export function PublicPage({ title, children, narrow = false, hero, onOpenHelp }) {
   return (
     <div className="flex min-h-screen flex-col bg-[#f5f7f3] text-[#122a23]">
       <header className="border-b border-[#dce6de] bg-white">
@@ -37,8 +37,12 @@ export function PublicPage({ title, children, narrow = false, hero }) {
           <Brand />
           <nav aria-label="Main navigation" className="mobile-public-nav flex w-full flex-wrap items-center gap-x-4 gap-y-2 text-sm font-medium sm:w-auto">
             <PageLink href="/about" aria-current={title === 'About NODEVA' ? 'page' : undefined}>About</PageLink>
-            <PageLink href="/how-it-works" aria-current={title === 'How it works' ? 'page' : undefined}>How it works</PageLink>
-            <PageLink href="/faq" aria-current={title === 'Frequently asked questions' ? 'page' : undefined}>FAQ</PageLink>
+            {onOpenHelp
+              ? <button type="button" aria-haspopup="dialog" onClick={() => onOpenHelp('how-it-works')}>How it works</button>
+              : <PageLink href="/how-it-works" aria-current={title === 'How it works' ? 'page' : undefined}>How it works</PageLink>}
+            {onOpenHelp
+              ? <button type="button" aria-haspopup="dialog" onClick={() => onOpenHelp('faq')}>FAQ</button>
+              : <PageLink href="/faq" aria-current={title === 'Frequently asked questions' ? 'page' : undefined}>FAQ</PageLink>}
             <PageLink href="/discover" className="rounded-lg bg-[#153c32] px-3 py-2 text-white">Discover</PageLink>
           </nav>
         </div>
@@ -47,7 +51,7 @@ export function PublicPage({ title, children, narrow = false, hero }) {
         {hero ?? <h1 className="mb-6 text-4xl font-semibold tracking-tight">{title}</h1>}
         {children}
       </main>
-      <PublicFooter />
+      <PublicFooter onOpenHelp={onOpenHelp} />
     </div>
   )
 }

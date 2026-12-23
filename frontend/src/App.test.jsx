@@ -71,14 +71,10 @@ test('public page links keep one document and respond to browser history', async
   fireEvent.click(nav.getByRole('link', { name: 'About' }))
   expect(screen.getByRole('heading', { name: 'About NODEVA', level: 1 })).toBeInTheDocument()
   expect(window.location.pathname).toBe('/about')
-  fireEvent.click(screen.getByRole('link', { name: 'Read the FAQ' }))
-  expect(screen.getByRole('heading', { name: 'Frequently asked questions', level: 1 })).toBeInTheDocument()
-  expect(window.location.pathname).toBe('/faq')
-
   window.history.back()
-  expect(await screen.findByRole('heading', { name: 'About NODEVA', level: 1 })).toBeInTheDocument()
+  expect(await screen.findByRole('heading', { name: /Rent compute.*Share spare capacity/i })).toBeInTheDocument()
   window.history.forward()
-  expect(await screen.findByRole('heading', { name: 'Frequently asked questions', level: 1 })).toBeInTheDocument()
+  expect(await screen.findByRole('heading', { name: 'About NODEVA', level: 1 })).toBeInTheDocument()
   expect(api.session).toHaveBeenCalledTimes(1)
 })
 
@@ -234,6 +230,23 @@ test.each(['/sign-in', '/discover?view=share'])('sign-in from %s goes to the hom
   expect(await screen.findByRole('link', { name: 'Start now' })).toBeInTheDocument()
   expect(window.location.pathname + window.location.search).toBe('/')
   expect(api.providerDashboard).not.toHaveBeenCalled()
+})
+
+test.each([
+  ['Main navigation', 'How it works', 'How it works', 'Enroll your machine'],
+  ['Main navigation', 'FAQ', 'Frequently asked questions', 'Do I need an account to browse?'],
+  ['Footer', 'How it works', 'How it works', 'Enroll your machine'],
+  ['Footer', 'FAQ', 'Frequently asked questions', 'Do I need an account to browse?'],
+  [null, 'Read the FAQ', 'Frequently asked questions', 'Do I need an account to browse?'],
+])('About opens %s %s in a pop-up', (navigation, label, title, detail) => {
+  window.history.replaceState(null, '', '/about')
+  const { container } = render(<App />)
+  const dialog = container.querySelector('dialog[aria-labelledby="help-dialog-title"]')
+  dialog.showModal = () => { dialog.open = true }
+  const scope = navigation ? within(screen.getByRole('navigation', { name: navigation })) : screen
+  fireEvent.click(scope.getByRole('button', { name: label }))
+  expect(within(screen.getByRole('dialog', { name: title })).getByText(detail)).toBeInTheDocument()
+  expect(window.location.pathname).toBe('/about')
 })
 
 test.each([

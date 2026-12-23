@@ -1,3 +1,5 @@
+import { useRef, useState } from 'react'
+import HelpDialog from './HelpDialog'
 import PageLink from './PageLink'
 import { PublicPage } from './PublicPages'
 
@@ -8,8 +10,16 @@ const jobSteps = [
 ]
 
 export default function AboutPage() {
+  const [help, setHelp] = useState(null)
+  const helpDialog = useRef(null)
+
+  function openHelp(topic) {
+    setHelp(topic)
+    helpDialog.current.showModal()
+  }
+
   return (
-    <PublicPage title="About NODEVA" hero={
+    <PublicPage title="About NODEVA" onOpenHelp={openHelp} hero={
       <section className="discover-banner workflow-hero isolate grid overflow-hidden rounded-[1.75rem] border border-[#315649] text-white shadow-lg shadow-[#123b32]/10 sm:grid-cols-[1.15fr_1fr]">
         <div className="px-6 py-9 sm:px-9 sm:py-12">
           <h1 className="landing-enter text-4xl font-semibold tracking-tight sm:text-5xl">About NODEVA</h1>
@@ -64,7 +74,7 @@ export default function AboutPage() {
       <section aria-labelledby="about-controls" className="about-section-enter mt-10 grid gap-6 rounded-3xl border border-[#dce6de] bg-white p-6 sm:mt-8 sm:grid-cols-[1fr_1.4fr] sm:p-9">
         <div>
           <h2 id="about-controls" className="text-2xl font-semibold tracking-tight">What you can check</h2>
-          <PageLink href="/faq" className="mt-3 inline-block text-sm font-semibold text-[#245943] underline underline-offset-4">Read the FAQ</PageLink>
+          <button type="button" aria-haspopup="dialog" onClick={() => openHelp('faq')} className="mt-3 inline-block text-sm font-semibold text-[#245943] underline underline-offset-4">Read the FAQ</button>
         </div>
         <dl className="space-y-4 text-sm leading-relaxed">
           <div>
@@ -77,6 +87,7 @@ export default function AboutPage() {
           </div>
         </dl>
       </section>
+      <HelpDialog dialogRef={helpDialog} help={help} />
     </PublicPage>
   )
 }
