@@ -35,12 +35,12 @@ function bookingConflictMessage(reason) {
   return messages[reason] ?? 'That machine is no longer available for this time.'
 }
 
-function SignInPage({ returnPath, session, onAuth }) {
+function SignInPage({ session, onAuth }) {
   if (session) {
     return (
       <PublicPage title="Sign in" narrow>
         <p className="text-sm">You’re already signed in.</p>
-        <PageLink href={returnPath} className="mt-4 inline-flex rounded-lg bg-[#153c32] px-4 py-2 text-sm font-semibold text-white">Continue to marketplace</PageLink>
+        <PageLink href="/" className="mt-4 inline-flex rounded-lg bg-[#153c32] px-4 py-2 text-sm font-semibold text-white">Go to homepage</PageLink>
       </PublicPage>
     )
   }
@@ -55,7 +55,7 @@ function SignInPage({ returnPath, session, onAuth }) {
         <div className="mx-auto w-full max-w-lg p-6 sm:p-10">
           <BrandLogo />
           <h1 className="mb-5 mt-3 text-4xl font-semibold tracking-tight">Sign in</h1>
-          <AccountForm onAuth={(user) => onAuth(user, returnPath)} />
+          <AccountForm onAuth={onAuth} />
         </div>
       </section>
     } />
@@ -98,9 +98,9 @@ export default function App() {
     window.scrollTo(0, 0)
   }
 
-  function signIn(user, returnPath = '/discover') {
+  function signIn(user) {
     setSession(user)
-    navigate(returnPath, { replace: true })
+    navigate('/', { replace: true })
   }
 
   async function signOut() {
@@ -138,7 +138,7 @@ export default function App() {
   else if (pathname === '/faq') page = <FaqPage />
   else if (pathname === '/how-it-works') page = <HowItWorksPage />
   else if (pathname === '/sign-in' || (pathname === '/discover' && shareRequested && !session)) {
-    page = <SignInPage session={session} onAuth={signIn} returnPath={shareRequested ? '/discover?view=share' : '/discover'} />
+    page = <SignInPage session={session} onAuth={signIn} />
   } else if (pathname === '/reset-password') {
     page = (
       <div className="min-h-screen bg-neutral-100 p-4">
@@ -147,13 +147,13 @@ export default function App() {
       </div>
     )
   } else {
-    page = <Marketplace key={route} session={session} setSession={setSession} onSignOut={signOut}
+    page = <Marketplace key={route} session={session} setSession={setSession} onAuth={signIn} onSignOut={signOut}
       shareRequested={shareRequested} showSignOut={pathname === '/sign-out'} />
   }
   return <PageNavigation.Provider value={navigate}>{page}</PageNavigation.Provider>
 }
 
-function Marketplace({ showSignOut, shareRequested, session, setSession, onSignOut }) {
+function Marketplace({ showSignOut, shareRequested, session, setSession, onAuth, onSignOut }) {
   const [page, setPage] = useState(() => shareRequested && session ? 'share' : 'discover')
   const [discoverView, setDiscoverView] = useState('browse')
   const [lastQuery, setLastQuery] = useState(null)
@@ -176,13 +176,6 @@ function Marketplace({ showSignOut, shareRequested, session, setSession, onSignO
   function openHelp(topic) {
     setHelp(topic)
     helpDialog.current.showModal()
-  }
-
-  function handleAuth(user) {
-    signInDialog.current?.close()
-    setSession(user)
-    setError(null)
-    if (shareRequested) setPage('share')
   }
 
   function clearSession() {
@@ -458,7 +451,7 @@ function Marketplace({ showSignOut, shareRequested, session, setSession, onSignO
           </div>
         </div>
       </main>
-      {!session && <SignInDialog dialogRef={signInDialog} onAuth={handleAuth} />}
+      {!session && <SignInDialog dialogRef={signInDialog} onAuth={onAuth} />}
       <HelpDialog dialogRef={helpDialog} help={help} />
     </div>
   )

@@ -128,7 +128,7 @@ test('both landing-page sign-in buttons open the same login form', async () => {
   expect(window.location.pathname).toBe('/')
 })
 
-test('landing sign-in and marketplace sign-out update the session without reloading', async () => {
+test('landing sign-in and sign-out update the homepage session without reloading', async () => {
   window.history.replaceState(null, '', '/')
   api.login.mockResolvedValue({ user: { display_name: 'Test Renter' } })
   api.logout.mockResolvedValue(undefined)
@@ -142,8 +142,9 @@ test('landing sign-in and marketplace sign-out update the session without reload
   fireEvent.change(within(form).getByLabelText('Password'), { target: { value: 'test-password' } })
   fireEvent.submit(form)
 
-  const signOut = await screen.findByRole('button', { name: 'Sign out' })
-  expect(window.location.pathname).toBe('/discover')
+  const [signOut] = await screen.findAllByRole('button', { name: 'Sign out' })
+  expect(window.location.pathname).toBe('/')
+  expect(screen.queryByRole('dialog', { name: 'Sign in' })).toBeNull()
   const signOutDialog = container.querySelector('dialog[aria-labelledby="sign-out-title"]')
   signOutDialog.showModal = () => { signOutDialog.open = true }
   fireEvent.click(signOut)
@@ -155,7 +156,7 @@ test('landing sign-in and marketplace sign-out update the session without reload
   expect(api.session).toHaveBeenCalledTimes(1)
 })
 
-test('marketplace sign-in opens in place and keeps the current search after login', async () => {
+test('marketplace sign-in opens in place and goes to the homepage after login', async () => {
   api.login.mockResolvedValue({ user: { display_name: 'Test Renter' } })
   const { container } = render(<App />)
   await screen.findAllByRole('button', { name: 'Sign in' })
@@ -164,14 +165,15 @@ test('marketplace sign-in opens in place and keeps the current search after logi
   dialog.close = () => { dialog.open = false }
   fireEvent.click(screen.getByRole('button', { name: 'AI inference' }))
   fireEvent.click(screen.getByRole('button', { name: 'Sign in' }))
+  expect(window.location.pathname).toBe('/discover')
   const popup = within(screen.getByRole('dialog', { name: 'Sign in' }))
   fireEvent.change(popup.getByLabelText('Email'), { target: { value: 'renter@example.test' } })
   fireEvent.change(popup.getByLabelText('Password'), { target: { value: 'test-password' } })
   fireEvent.submit(popup.getByRole('form', { name: 'Account access' }))
-  expect(await screen.findByRole('button', { name: 'Sign out' })).toBeInTheDocument()
+  expect(await screen.findByRole('link', { name: 'Start now' })).toBeInTheDocument()
+  expect(screen.getAllByRole('button', { name: 'Sign out' })).toHaveLength(2)
   expect(screen.queryByRole('dialog')).toBeNull()
-  expect(window.location.pathname).toBe('/discover')
-  expect(screen.getByRole('button', { name: 'AI inference' })).toHaveAttribute('aria-pressed', 'true')
+  expect(window.location.pathname).toBe('/')
 })
 
 test.each([
@@ -221,10 +223,16 @@ test.each([
   expect(await screen.findByRole('heading', { name: 'My Machines' })).toBeInTheDocument()
 })
 
-test('Share Compute prompts guests to sign in', async () => {
-  window.history.replaceState(null, '', '/discover?view=share')
+test.each(['/sign-in', '/discover?view=share'])('sign-in from %s goes to the homepage', async (path) => {
+  window.history.replaceState(null, '', path)
+  api.login.mockResolvedValue({ user: { display_name: 'Test Provider' } })
   render(<App />)
-  expect(await screen.findByRole('form', { name: 'Account access' })).toBeInTheDocument()
+  const form = await screen.findByRole('form', { name: 'Account access' })
+  fireEvent.change(within(form).getByLabelText('Email'), { target: { value: 'provider@example.test' } })
+  fireEvent.change(within(form).getByLabelText('Password'), { target: { value: 'test-password' } })
+  fireEvent.submit(form)
+  expect(await screen.findByRole('link', { name: 'Start now' })).toBeInTheDocument()
+  expect(window.location.pathname + window.location.search).toBe('/')
   expect(api.providerDashboard).not.toHaveBeenCalled()
 })
 
