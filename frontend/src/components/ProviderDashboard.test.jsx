@@ -412,86 +412,55 @@ test('a failed addAvailability call shows the real error, not a silent failure',
 // that only worked on macOS/Linux. A real Windows machine hit exactly that.
 // The worker is a pip package now, so enrolling needs no source checkout.
 
-test('enrollment starts with compact setup options and visible machine details', async () => {
+test('enrollment shows setup only for the operating system the user selects', async () => {
   api.providerDashboard.mockResolvedValue(dashboardWithNoNodes())
   render(<ProviderDashboard />)
   fireEvent.click(await screen.findByRole('button', { name: /enroll a node/i }))
-  const manualSetup = screen.getByText(/Manual worker setup for Windows/)
-  expect(manualSetup.closest('details')).not.toHaveAttribute('open')
   expect(screen.getByRole('form', { name: 'Enroll a machine' })).toHaveFocus()
   expect(screen.getByLabelText('Public identity')).toBeVisible()
   expect(screen.getByRole('group', { name: 'Pricing and availability' })).toBeVisible()
-  expect(screen.queryByText('Windows & Linux packaged setup')).not.toBeInTheDocument()
-  const macSetup = screen.getByText('Mac setup requirements')
-  expect(macSetup.closest('details')).not.toHaveAttribute('open')
-  fireEvent.click(screen.getByText('Windows terminal setup'))
-  expect(screen.getByText(/^winget install --exact --id Docker\.DockerDesktop/)).toBeVisible()
-  expect(screen.getByText(/^py -3\.13 -m venv/)).toBeVisible()
-  fireEvent.click(screen.getByText('Linux terminal setup'))
-  expect(screen.getByText(/^sudo apt update && sudo apt install docker\.io/)).toBeVisible()
-  expect(screen.getByText(/^python3 -m venv/)).toBeVisible()
-  fireEvent.click(macSetup)
-  expect(screen.getByText('Python 3.11 or newer with pip')).toBeVisible()
-  expect(within(macSetup.closest('details')).getByRole('heading', { name: 'Install Python and Git' })).toBeVisible()
-  expect(within(macSetup.closest('details')).getByText('docker info', { exact: true })).toBeVisible()
-  expect(screen.getByText(/^python3\.13 -m venv/)).toBeVisible()
-  expect(within(macSetup.closest('details')).getByRole('heading', { name: 'Install the worker and get your public identity' })).toBeVisible()
-  expect(screen.getByText('brew install --cask docker-desktop')).toBeVisible()
-  const dockerFallback = screen.getByText('Download a Docker Desktop installer without Homebrew')
+  expect(screen.queryByText(/Install the worker and get your public identity/)).not.toBeInTheDocument()
+
+  fireEvent.click(screen.getByRole('radio', { name: 'Windows' }))
+  expect(screen.getByRole('radio', { name: 'Windows' })).toBeChecked()
+  const windows = screen.getByRole('region', { name: 'Windows setup' })
+  expect(within(windows).getByText(/^winget install --exact --id Docker\.DockerDesktop/)).toBeVisible()
+  expect(within(windows).getByText(/^py -3\.13 -m venv/)).toBeVisible()
+  expect(within(windows).getByText(/nodeva-identity\.exe/)).toBeVisible()
+
+  fireEvent.change(screen.getByLabelText('Public identity'), { target: { value: 'a'.repeat(64) } })
+  fireEvent.click(screen.getByRole('radio', { name: 'Linux' }))
+  expect(windows).not.toBeInTheDocument()
+  expect(screen.getByLabelText('Public identity')).toHaveValue('a'.repeat(64))
+  const linux = screen.getByRole('region', { name: 'Linux setup' })
+  expect(within(linux).getByText(/^sudo apt update && sudo apt install docker\.io/)).toBeVisible()
+  expect(within(linux).getByText(/^python3 -m venv/)).toBeVisible()
+  expect(within(linux).getByText(/^python -m pip install .*nodeva-worker/)).toBeVisible()
+
+  fireEvent.click(screen.getByRole('radio', { name: 'macOS' }))
+  expect(linux).not.toBeInTheDocument()
+  const mac = within(screen.getByRole('region', { name: 'macOS setup' }))
+  expect(mac.getByText('Python 3.11 or newer with pip')).toBeVisible()
+  expect(mac.getByText('brew install --cask docker-desktop')).toBeVisible()
+  const dockerFallback = mac.getByText('Download a Docker Desktop installer without Homebrew')
   expect(dockerFallback.closest('details')).not.toHaveAttribute('open')
   fireEvent.click(dockerFallback)
-  expect(screen.getByRole('link', { name: 'Download Docker Desktop for Apple chip' })).toHaveAttribute('href', 'https://desktop.docker.com/mac/main/arm64/Docker.dmg')
-  expect(screen.getByRole('link', { name: 'Download Docker Desktop for Intel chip' })).toHaveAttribute('href', 'https://desktop.docker.com/mac/main/amd64/Docker.dmg')
-  fireEvent.click(manualSetup)
-  expect(manualSetup.closest('details')).toHaveAttribute('open')
-
-  expect(screen.getByText(/python3 -m pip install .*nodeva-worker/)).toBeInTheDocument()
-  // The things a provider should never have to do to list a machine.
-  expect(screen.queryByText(/git clone/)).not.toBeInTheDocument()
-  expect(screen.queryByText(/sys\.path/)).not.toBeInTheDocument()
+  expect(mac.getByRole('link', { name: 'Download Docker Desktop for Apple chip' })).toHaveAttribute('href', 'https://desktop.docker.com/mac/main/arm64/Docker.dmg')
+  expect(mac.getByRole('link', { name: 'Download Docker Desktop for Intel chip' })).toHaveAttribute('href', 'https://desktop.docker.com/mac/main/amd64/Docker.dmg')
 })
 
-test('the identity step is one command, on every platform', async () => {
-  api.providerDashboard.mockResolvedValue(dashboardWithNoNodes())
-  render(<ProviderDashboard />)
-  fireEvent.click(await screen.findByRole('button', { name: /enroll a node/i }))
-  fireEvent.click(screen.getByText(/Manual worker setup for Windows/))
-
-  expect(screen.getByText('nodeva-identity')).toBeInTheDocument()
-
-  fireEvent.click(screen.getAllByRole('button', { name: /^Windows$/ })[0])
-  expect(screen.getByText('nodeva-identity')).toBeInTheDocument()
-})
-
-test('the install command is spelled for the chosen platform', async () => {
-  // pip3 on macOS/Linux, where `pip` often is not on PATH at all; plain pip
-  // on Windows, where `pip3` is the one that may be missing.
-  api.providerDashboard.mockResolvedValue(dashboardWithNoNodes())
-  render(<ProviderDashboard />)
-  fireEvent.click(await screen.findByRole('button', { name: /enroll a node/i }))
-  fireEvent.click(screen.getByText(/Manual worker setup for Windows/))
-
-  expect(screen.getByText(/^python3 -m pip install /)).toBeInTheDocument()
-
-  fireEvent.click(screen.getAllByRole('button', { name: /^Windows$/ })[0])
-  expect(screen.getByText(/^py -3 -m pip install /)).toBeInTheDocument()
-})
-
-test('the enrollment copy icons copy the full command for the selected platform', async () => {
+test('the enrollment copy icons copy commands for the selected platform', async () => {
   const user = userEvent.setup()
   api.providerDashboard.mockResolvedValue(dashboardWithNoNodes())
   render(<ProviderDashboard />)
   await user.click(await screen.findByRole('button', { name: /enroll a node/i }))
-  await user.click(screen.getByText('Mac setup requirements'))
+  await user.click(screen.getByRole('radio', { name: 'macOS' }))
   await user.click(screen.getByRole('button', { name: 'Copy Homebrew Docker install command' }))
   expect(await navigator.clipboard.readText()).toBe('brew install --cask docker-desktop')
-  await user.click(screen.getByText(/Manual worker setup for Windows/))
-  await user.click(screen.getAllByRole('button', { name: /^Windows$/ })[0])
-  const [copyInstall, copyIdentity] = screen.getAllByRole('button', { name: 'Copy command' })
-  await user.click(copyInstall)
-  expect(await navigator.clipboard.readText()).toBe(screen.getByText(/^py -3 -m pip install /).textContent)
-  await user.click(copyIdentity)
-  expect(await navigator.clipboard.readText()).toBe('nodeva-identity')
+
+  await user.click(screen.getByRole('radio', { name: 'Windows' }))
+  await user.click(screen.getByRole('button', { name: 'Copy Windows worker install and identity commands' }))
+  expect(await navigator.clipboard.readText()).toBe(screen.getByText(/nodeva-identity\.exe/).textContent)
 })
 
 test('the offline run command includes --url, pointing at THIS deployment', async () => {
@@ -511,21 +480,6 @@ test('the offline run command is the installed command, not a path into a checko
   expect(await screen.findByText(/^nodeva-worker /)).toBeInTheDocument()
   expect(screen.queryByText(/run_worker\.py/)).not.toBeInTheDocument()
   expect(screen.queryByText(/\.venv/)).not.toBeInTheDocument()
-})
-
-test('one platform choice applies to every snippet in the enroll form', async () => {
-  // Independently-toggled blocks would let a provider switch step 1 to
-  // Windows, follow it, then hit a macOS command in step 2.
-  api.providerDashboard.mockResolvedValue(dashboardWithNoNodes())
-  render(<ProviderDashboard />)
-  fireEvent.click(await screen.findByRole('button', { name: /enroll a node/i }))
-  fireEvent.click(screen.getByText(/Manual worker setup for Windows/))
-
-  expect(screen.getByText(/^python3 -m pip install /)).toBeInTheDocument()
-  fireEvent.click(screen.getAllByRole('button', { name: /^Windows$/ })[0])
-
-  expect(screen.getByText(/^py -3 -m pip install /)).toBeInTheDocument()
-  expect(screen.queryByText(/^python3 -m pip install /)).not.toBeInTheDocument()
 })
 
 test('the calendar shows the reservation end to the minute on its final day', async () => {
