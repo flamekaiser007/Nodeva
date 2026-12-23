@@ -41,3 +41,30 @@ jobs:
           & $worker --node-id 'test-node' --price-paise-hr 100 --url 'ws://localhost:3100/worker' --help
           if ($LASTEXITCODE -ne 0) { throw 'Worker CLI failed.' }
           Write-Host 'Windows virtual environment, worker installation, identity generation and CLI passed.'
+  windows-11:
+    runs-on: windows-11-arm
+    timeout-minutes: 8
+    steps:
+      - name: Check WinGet and whether this Windows 11 host can boot WSL 2
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          Get-CimInstance Win32_OperatingSystem | Select-Object Caption, Version, OSArchitecture | Format-List
+          Get-CimInstance Win32_Processor | Select-Object Name, VirtualizationFirmwareEnabled, SecondLevelAddressTranslationExtensions | Format-List
+          if (Get-Command winget -ErrorAction SilentlyContinue) {
+            winget --version
+          } else {
+            Write-Host 'WinGet is absent from this runner.'
+          }
+          wsl --version
+          wsl --status
+          $image = Join-Path $env:RUNNER_TEMP 'alpine-arm64.tar.gz'
+          Invoke-WebRequest 'https://dl-cdn.alpinelinux.org/alpine/v3.22/releases/aarch64/alpine-minirootfs-3.22.2-aarch64.tar.gz' -OutFile $image
+          wsl --import NODEVA-WSL-Check (Join-Path $env:RUNNER_TEMP 'nodeva-wsl-check') $image --version 2
+          if ($LASTEXITCODE -ne 0) { throw "WSL 2 import failed with exit code $LASTEXITCODE" }
+          try {
+            wsl -d NODEVA-WSL-Check -- uname -a
+            if ($LASTEXITCODE -ne 0) { throw "WSL 2 boot failed with exit code $LASTEXITCODE" }
+          } finally {
+            wsl --unregister NODEVA-WSL-Check
+          }
