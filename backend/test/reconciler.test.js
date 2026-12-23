@@ -4,8 +4,12 @@
 // of a real database actually exercises.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import http from 'node:http';
 import { createPool } from '../src/db/pool.js';
-import { expireStaleHolds, reconcileExpiredMismatches } from '../src/reservations/reconciler.js';
+import { createApp } from '../src/api/server.js';
+import { signSession } from '../src/auth/jwt.js';
+import { expireStaleHolds, reconcileExpiredMismatches, reconcileTerminalSlots, releaseIdleReservations } from '../src/reservations/reconciler.js';
+import { processRefundRetries } from '../src/payments/refunds.js';
 
 const DATABASE_URL = process.env.DATABASE_URL
   ?? 'postgresql://nodeva:nodeva_dev@localhost:5433/nodeva';
@@ -100,6 +104,89 @@ test('a confirmed reservation (no TTL) is never touched by the sweep', { skip },
   await expireStaleHolds(pool);
   assert.equal(await statusOf(pool, id), 'confirmed',
     'a confirmed booking must never be swept regardless of any stale timestamp');
+});
+
+test('an opted-in booking releases its slot once, retries worker delivery, and queues its refund', { skip }, async (t) => {
+  process.env.JWT_SECRET ??= 'test secret only for the idle reservation integration test';
+  const refunds = [];
+  const gateway = { isConfigured: true, refund: async (...args) => refunds.push(args) };
+  const { app, hub, releaseIdleReservation } = createApp(pool, { paymentGateway: gateway });
+  const server = http.createServer(app);
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  t.after(() => server.close());
+  const base = `http://127.0.0.1:${server.address().port}`;
+  const { userId, nodeId } = await seed();
+  const { userId: otherUser } = await seed();
+  const start = new Date(Date.now() + 60_000);
+  const end = new Date(start.getTime() + 3_600_000);
+  const id = await insertReservation(pool, {
+    userId, nodeId, status: 'confirmed', start, end, receiptSig: Buffer.from('test-receipt'),
+  });
+  const paymentRef = `pay_${crypto.randomUUID()}`;
+  await pool.query(
+    `INSERT INTO payments (reservation_id, user_id, gateway, gateway_ref, amount_paise, status)
+     VALUES ($1,$2,'razorpay',$3,4300,'captured')`, [id, userId, paymentRef]);
+  const headers = (id) => ({
+    authorization: `Bearer ${signSession(process.env.JWT_SECRET, { userId: id, email: 'reconciler@test.local' })}`,
+    'content-type': 'application/json',
+  });
+  const setIdleRelease = (owner, enabled) => fetch(`${base}/reservations/${id}/idle-release`, {
+    method: 'PATCH', headers: headers(owner), body: JSON.stringify({ enabled }),
+  });
+  assert.equal((await setIdleRelease(otherUser, true)).status, 404);
+  const enabled = await setIdleRelease(userId, true);
+  assert.equal(enabled.status, 200);
+  assert.equal(Date.parse((await enabled.json()).idle_release_at), start.getTime() + 600_000);
+  await releaseIdleReservations(pool, releaseIdleReservation);
+  assert.equal(await statusOf(pool, id), 'confirmed');
+  assert.deepEqual(await (await setIdleRelease(userId, false)).json(), { idle_release_at: null });
+  assert.equal((await setIdleRelease(userId, true)).status, 200);
+
+  const { rows: [bounds] } = await pool.query(
+    `UPDATE reservations SET slot=tstzrange(now() - interval '11 minutes', upper(slot)),
+       idle_release_at=now() - interval '1 minute' WHERE reservation_id=$1 RETURNING lower(slot) AS start`, [id]);
+  const rebookStart = new Date(Date.now() + 30_000);
+  const replacement = { userId: otherUser, nodeId, status: 'held', start: rebookStart, end };
+  assert.ok(rebookStart > bounds.start);
+  await assert.rejects(insertReservation(pool, replacement), { code: '23P01' });
+  await Promise.all([
+    releaseIdleReservations(pool, releaseIdleReservation),
+    releaseIdleReservations(pool, releaseIdleReservation),
+  ]);
+  assert.equal(await statusOf(pool, id), 'cancelled');
+  assert.equal(await reconciledAt(pool, id), null, 'offline release is left for reconciliation');
+  const list = await (await fetch(`${base}/reservations`, { headers: headers(userId) })).json();
+  assert.ok(list.reservations.find((row) => row.reservation_id === id).idle_released_at);
+  const invalidJob = await fetch(`${base}/reservations/${id}/jobs`, {
+    method: 'POST', headers: headers(userId), body: JSON.stringify({ image: 'alpine:3.20', command: ['true'] }),
+  });
+  assert.equal(invalidJob.status, 409);
+  assert.equal((await invalidJob.json()).error, 'reservation_released_for_inactivity');
+  const releaseCalls = [];
+  hub.isOnline = (candidate) => candidate === nodeId;
+  hub.releaseReservation = async (nodeId, reservationId) => releaseCalls.push({ nodeId, reservationId });
+  await reconcileTerminalSlots(pool, hub);
+  assert.deepEqual(releaseCalls, [{ nodeId, reservationId: id }]);
+  assert.ok(await insertReservation(pool, replacement));
+  await processRefundRetries(pool, gateway);
+  assert.deepEqual(refunds, [[paymentRef, 4300]]);
+  const settlement = await pool.query(
+    "SELECT count(*)::integer AS count FROM ledger_transactions WHERE reservation_id=$1 AND kind='settle'", [id]);
+  assert.equal(settlement.rows[0].count, 1);
+});
+
+test('idle release cannot settle a reservation that already has a job', { skip }, async () => {
+  process.env.JWT_SECRET ??= 'test secret only for the idle reservation integration test';
+  const { releaseIdleReservation } = createApp(pool);
+  const { userId, nodeId } = await seed();
+  const id = await insertReservation(pool, {
+    userId, nodeId, status: 'confirmed',
+    start: new Date(Date.now() - 700_000), end: new Date(Date.now() + 700_000),
+  });
+  await pool.query("UPDATE reservations SET idle_release_at = now() - interval '1 minute' WHERE reservation_id=$1", [id]);
+  await pool.query("INSERT INTO jobs (reservation_id, image, status) VALUES ($1,'alpine:3.20','starting')", [id]);
+  await releaseIdleReservation(id);
+  assert.equal(await statusOf(pool, id), 'confirmed');
 });
 
 test('scoping to one node does not touch a stale hold on a different node', { skip }, async () => {

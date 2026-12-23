@@ -102,6 +102,11 @@ export const api = {
   cancelReservation: (reservationId) =>
     request(`/reservations/${reservationId}/cancel`, { method: 'POST' }),
 
+  setIdleRelease: (reservationId, enabled) =>
+    request(`/reservations/${reservationId}/idle-release`, {
+      method: 'PATCH', body: JSON.stringify({ enabled }),
+    }),
+
   verifyPayment: (reservationId, { razorpay_order_id, razorpay_payment_id, razorpay_signature }) =>
     request(`/reservations/${reservationId}/confirm/verify`, {
       method: 'POST',

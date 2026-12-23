@@ -27,7 +27,8 @@ export default function MyReservations({ defaultOpen = false, onBrowse, onOpenBo
     catch { return new Set() }
   })
   const visibleReservations = reservations.filter((reservation) =>
-    reservation.status !== 'cancelled' && (isActive(reservation) || !hiddenIds.has(reservation.reservation_id)))
+    (reservation.status !== 'cancelled' || reservation.idle_released_at) &&
+    (isActive(reservation) || !hiddenIds.has(reservation.reservation_id)))
 
   const active = visibleReservations.filter(isActive)
   const history = visibleReservations.filter((reservation) => !isActive(reservation))
@@ -116,6 +117,22 @@ export default function MyReservations({ defaultOpen = false, onBrowse, onOpenBo
     })
   }
 
+  async function changeIdleRelease(reservation) {
+    const id = reservation.reservation_id
+    setBusyId(id)
+    setError(null)
+    try {
+      await api.setIdleRelease(id, !reservation.idle_release_at)
+    } catch (failure) {
+      setError(failure.message === 'idle_release_not_available'
+        ? 'Automatic release is no longer available for this booking.'
+        : failure.message)
+    } finally {
+      await load()
+      setBusyId(null)
+    }
+  }
+
   useEffect(() => {
     if (!sectionOpen || !expandedId) return
     const refreshLive = view === 'active'
@@ -179,6 +196,7 @@ export default function MyReservations({ defaultOpen = false, onBrowse, onOpenBo
               return <ReservationCard key={id} reservation={reservation} busyId={busyId}
                 expanded={expandedId === id} snapshot={details[id]} loading={detailsLoadingId === id}
                 onToggle={() => toggleDetails(id)} onCancel={() => cancel(reservation)}
+                onIdleRelease={() => changeIdleRelease(reservation)}
                 onOpen={onOpenBooking && !openBookingIds.includes(id) ? () => onOpenBooking(reservation) : null}
                 onHide={() => removeFromList(reservation)} />
             })}
@@ -213,13 +231,17 @@ function Chevron({ open }) {
   return <span aria-hidden="true" className={`inline-block w-4 text-center text-neutral-500 transition-transform ${open ? 'rotate-180' : ''}`}>⌄</span>
 }
 
-function ReservationCard({ reservation, busyId, expanded, snapshot, loading, onToggle, onCancel, onHide, onOpen }) {
+function ReservationCard({ reservation, busyId, expanded, snapshot, loading, onToggle, onCancel, onIdleRelease, onHide, onOpen }) {
   const { status, job_status: jobStatus, reservation_id: id, verification_group_id: verification } = reservation
   const pending = status === 'running' && Boolean(reservation.cancel_requested_at)
   const canCancelBooking = ['held', 'confirmed'].includes(status) && !reservation.has_job
   const canCancelJob = status === 'running' && (verification || ['starting', 'running'].includes(jobStatus))
   const canCancel = canCancelBooking || canCancelJob
-  const statusLabel = pending ? 'Cancellation pending' : bookingLabels[status] ?? status.replaceAll('_', ' ')
+  const statusLabel = reservation.idle_released_at ? 'Released for inactivity'
+    : pending ? 'Cancellation pending' : bookingLabels[status] ?? status.replaceAll('_', ' ')
+  const idleDeadline = Date.parse(reservation.idle_release_deadline)
+  const canScheduleRelease = status === 'confirmed' && !reservation.has_job &&
+    (reservation.idle_release_at || (idleDeadline > Date.now() && idleDeadline < Date.parse(reservation.ends_at)))
   const statusColor = pending || ['held', 'disputed'].includes(status)
     ? 'bg-amber-50 text-amber-900'
     : ['confirmed', 'running', 'completed'].includes(status)
@@ -271,6 +293,19 @@ function ReservationCard({ reservation, busyId, expanded, snapshot, loading, onT
           )}
         </div>
         {pending && <p className="mt-2 text-xs text-neutral-600">Waiting for the worker to stop and the booking to settle.</p>}
+        {canScheduleRelease && (
+          <div className="mt-3 rounded-lg border border-[#dbe5df] p-3 text-sm">
+            <label className="flex items-center gap-2 font-medium text-neutral-800">
+              <input type="checkbox" checked={Boolean(reservation.idle_release_at)}
+                disabled={busyId !== null} onChange={onIdleRelease} />
+              Release this booking if idle
+            </label>
+            <p className="mt-1 text-xs text-neutral-600">
+              Submit a job by {formatDate(reservation.idle_release_deadline)} to keep this booking.
+              If released, the remaining time can be booked again and any payment is refunded.
+            </p>
+          </div>
+        )}
       </article>
       <div id={`reservation-details-${id}`} hidden={!expanded} className="border-t border-neutral-200 bg-neutral-50/60 px-4 py-4 sm:px-5">
         {expanded && (snapshot?.error ? (

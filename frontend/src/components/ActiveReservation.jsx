@@ -110,7 +110,12 @@ export default function ActiveReservation({ reservation, onSettled }) {
         } catch { /* transient poll failure, try again next tick */ }
       }, 1000)
     } catch (e) {
-      setError(jobCapacityError(e))
+      if (e.message === 'reservation_released_for_inactivity') {
+        setStatus('cancelled')
+        setCancelMessage('This booking was released because no job was submitted in time. Find it in My Reservations under History.')
+      } else {
+        setError(jobCapacityError(e))
+      }
     } finally {
       setBusy(false)
     }

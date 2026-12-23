@@ -89,6 +89,11 @@ class ScriptedWorker {
       this.sock.receive({ type: TYPE.COMMITTED, reservation_id: msg.reservation_id });
       return;
     }
+    if (msg.type === TYPE.RESERVE_RELEASE) {
+      await tick();
+      this.sock.receive({ type: TYPE.RELEASE_ACK, reservation_id: msg.reservation_id });
+      return;
+    }
     if (msg.type === TYPE.JOB_SUBMIT) {
       await tick();
       this.sock.receive({ type: TYPE.JOB_ACCEPTED, job_id: msg.job_id });
@@ -158,16 +163,29 @@ async function setUpConfirmedReservation(buyerToken, dayOffset) {
   }));
   const worker = new ScriptedWorker(node_id, kp);
   await worker.connect(hub);
+  worker.sock.receive({ type: TYPE.HEARTBEAT, job_capacity: { cpu_cores: 16, ram_mb: 32768 } });
 
   const startsAt = Date.UTC(2030, 0, dayOffset, 10, 0);
   const endsAt = startsAt + 3_600_000;
+  const availability = await fetch(`${base}/nodes/${node_id}/availability`, {
+    method: 'POST', headers: { ...authed(providerAuth.token), 'content-type': 'application/json' },
+    body: JSON.stringify({ window_start: startsAt, window_end: endsAt }),
+  });
+  assert.equal(availability.status, 201);
   const reserveRes = await json(await fetch(`${base}/reservations`, {
     method: 'POST', headers: { ...authed(buyerToken), 'content-type': 'application/json' },
     body: JSON.stringify({ node_id, starts_at: startsAt, ends_at: endsAt }),
   }));
-  await fetch(`${base}/reservations/${reserveRes.reservation_id}/confirm`, {
+  assert.ok(reserveRes.reservation_id, JSON.stringify(reserveRes));
+  const confirmed = await fetch(`${base}/reservations/${reserveRes.reservation_id}/confirm`, {
     method: 'POST', headers: authed(buyerToken),
   });
+  assert.equal(confirmed.status, 200);
+  // Book a future window through the API, then advance this test booking
+  // into its execution window without sleeping or changing the global clock.
+  await pool.query(
+    "UPDATE reservations SET slot=tstzrange(now() - interval '1 minute', now() + interval '59 minutes') WHERE reservation_id=$1",
+    [reserveRes.reservation_id]);
   return { worker, node_id, reservation_id: reserveRes.reservation_id, providerToken: providerAuth.token };
 }
 
@@ -178,13 +196,17 @@ async function setUpConfirmedReservation(buyerToken, dayOffset) {
 async function bookAndConfirm(buyerToken, nodeId, dayOffset) {
   const startsAt = Date.UTC(2030, 0, dayOffset, 10, 0);
   const endsAt = startsAt + 3_600_000;
+  await pool.query('INSERT INTO node_availability (node_id, window_start, window_end) VALUES ($1,$2,$3)',
+    [nodeId, new Date(startsAt), new Date(endsAt)]);
   const reserveRes = await json(await fetch(`${base}/reservations`, {
     method: 'POST', headers: { ...authed(buyerToken), 'content-type': 'application/json' },
     body: JSON.stringify({ node_id: nodeId, starts_at: startsAt, ends_at: endsAt }),
   }));
-  await fetch(`${base}/reservations/${reserveRes.reservation_id}/confirm`, {
+  assert.ok(reserveRes.reservation_id, JSON.stringify(reserveRes));
+  const confirmed = await fetch(`${base}/reservations/${reserveRes.reservation_id}/confirm`, {
     method: 'POST', headers: authed(buyerToken),
   });
+  assert.equal(confirmed.status, 200);
   return reserveRes.reservation_id;
 }
 

@@ -4,7 +4,7 @@ import { api } from '../api'
 import MyReservations from './MyReservations'
 
 vi.mock('../api', () => ({
-  api: { myReservations: vi.fn(), getReservation: vi.fn(), cancelReservation: vi.fn() },
+  api: { myReservations: vi.fn(), getReservation: vi.fn(), cancelReservation: vi.fn(), setIdleRelease: vi.fn() },
 }))
 
 const running = {
@@ -25,6 +25,32 @@ beforeEach(() => {
 })
 
 afterEach(() => vi.restoreAllMocks())
+
+test('lets renters opt into idle release and shows released bookings in History', async () => {
+  const booking = {
+    ...running, status: 'confirmed', job_status: null, has_job: false,
+    idle_release_deadline: '2035-01-01T12:10:00Z',
+  }
+  api.myReservations.mockResolvedValue({ reservations: [booking] })
+  api.setIdleRelease.mockImplementation(async () => {
+    const result = { idle_release_at: booking.idle_release_deadline }
+    api.myReservations.mockResolvedValue({ reservations: [{ ...booking, ...result }] })
+    return result
+  })
+  render(<MyReservations defaultOpen />)
+  const option = await screen.findByRole('checkbox', { name: 'Release this booking if idle' })
+  expect(option).not.toBeChecked()
+  fireEvent.click(option)
+  await waitFor(() => expect(option).toBeChecked())
+  expect(api.setIdleRelease).toHaveBeenCalledWith(booking.reservation_id, true)
+  api.myReservations.mockResolvedValue({ reservations: [
+    { ...booking, status: 'cancelled', idle_released_at: booking.idle_release_deadline },
+  ] })
+  fireEvent.click(await screen.findByRole('button', { name: 'Refresh' }))
+  fireEvent.click(screen.getByRole('button', { name: /^History/ }))
+  expect(await screen.findByText('Released for inactivity')).toBeInTheDocument()
+  expect(screen.queryByRole('checkbox')).toBeNull()
+})
 
 test('shows status and actions on the card and expands GPU and job details on demand', async () => {
   api.getReservation.mockResolvedValue({

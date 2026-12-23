@@ -46,6 +46,7 @@ import {
 // group is ready to compare, not for any settlement logic itself.
 const TERMINAL_JOB_STATUSES = new Set(
   ['succeeded', 'failed_user', 'failed_provider', 'timed_out', 'cancelled']);
+const IDLE_RELEASE_GRACE_MINUTES = 10;
 
 // A REAL bcrypt hash of a fixed, never-used value -- not a made-up string.
 // login compares against this when the email does not exist, so bcrypt does
@@ -1096,7 +1097,8 @@ export function createApp(pool, {
       const { rows } = await pool.query(
         `SELECT r.reservation_id, r.node_id, lower(r.slot) AS starts_at,
                 upper(r.slot) AS ends_at, r.status, r.quoted_paise,
-                r.price_paise_hr, n.gpu_model,
+                r.price_paise_hr, n.gpu_model, r.idle_release_at, r.idle_released_at,
+                lower(r.slot) + ($2::integer * interval '1 minute') AS idle_release_deadline,
                 EXISTS (SELECT 1 FROM jobs j WHERE j.reservation_id = r.reservation_id) AS has_job,
                 (SELECT j.status FROM jobs j WHERE j.reservation_id = r.reservation_id
                   ORDER BY j.created_at DESC LIMIT 1) AS job_status,
@@ -1106,10 +1108,10 @@ export function createApp(pool, {
                   ORDER BY j.created_at DESC LIMIT 1) AS cancel_requested_at
            FROM reservations r
            JOIN compute_nodes n ON n.node_id = r.node_id
-          WHERE r.user_id = $1 AND r.status <> 'cancelled'
+          WHERE r.user_id = $1 AND (r.status <> 'cancelled' OR r.idle_released_at IS NOT NULL)
           ORDER BY (r.status IN ('held','confirmed','running')) DESC, lower(r.slot) DESC
           LIMIT 50`,
-        [req.userId]);
+        [req.userId, IDLE_RELEASE_GRACE_MINUTES]);
       res.json({ reservations: rows });
     } catch (e) { next(e); }
   });
@@ -1127,6 +1129,44 @@ export function createApp(pool, {
       res.json({ ...resv, job: await jobWithTelemetry(jobRows.rows[0] ?? null, resv.node_id) });
     } catch (e) { next(e); }
   });
+
+  app.patch('/reservations/:id/idle-release', auth, async (req, res, next) => {
+    try {
+      const { enabled } = req.body ?? {};
+      if (typeof enabled !== 'boolean') return res.status(400).json({ error: 'enabled_must_be_boolean' });
+      const { rows } = await pool.query(
+        `UPDATE reservations r
+            SET idle_release_at = CASE WHEN $3::boolean THEN lower(r.slot) + ($4::integer * interval '1 minute') END
+          WHERE r.reservation_id = $1 AND r.user_id = $2 AND r.status = 'confirmed'
+            AND NOT EXISTS (SELECT 1 FROM jobs j WHERE j.reservation_id = r.reservation_id)
+            AND (NOT $3 OR lower(r.slot) + ($4::integer * interval '1 minute') > now()
+              AND lower(r.slot) + ($4::integer * interval '1 minute') < upper(r.slot))
+          RETURNING idle_release_at`,
+        [req.params.id, req.userId, enabled, IDLE_RELEASE_GRACE_MINUTES]);
+      if (rows[0]) return res.json(rows[0]);
+      const owned = await pool.query('SELECT 1 FROM reservations WHERE reservation_id = $1 AND user_id = $2',
+        [req.params.id, req.userId]);
+      if (!owned.rowCount) return res.status(404).json({ error: 'not_found' });
+      return res.status(409).json({ error: 'idle_release_not_available' });
+    } catch (e) { next(e); }
+  });
+
+  async function releaseUnusedSlot(nodeId, reservationId) {
+    try {
+      await hub.releaseReservation(nodeId, reservationId);
+      await pool.query('UPDATE reservations SET reconciled_at = now() WHERE reservation_id = $1', [reservationId]);
+    } catch (error) {
+      logger.warn('cancelled reservation slot release deferred to reconciler', {
+        reservation_id: reservationId, node_id: nodeId, error,
+      });
+    }
+  }
+
+  async function releaseIdleReservation(reservationId) {
+    const result = await settleReservation(pool, reservationId, S.CANCELLED, 0, razorpay, S.CONFIRMED,
+      { idleRelease: true });
+    if (!result.error) await releaseUnusedSlot(result.node_id, reservationId);
+  }
 
   // Active cancellation is an intent. Keep the reservation locked until
   // the worker has stopped and reported its metered result.
@@ -1209,13 +1249,7 @@ export function createApp(pool, {
       // The terminal reservation row is already authoritative for search.
       // Release the worker's local slot eagerly; the terminal-slot sweep
       // retries if the node is temporarily offline.
-      try {
-        await hub.releaseReservation(reservation.node_id, req.params.id);
-      } catch (e) {
-        logger.warn('cancelled reservation slot release deferred to reconciler', {
-          reservation_id: req.params.id, node_id: reservation.node_id, error: e,
-        });
-      }
+      await releaseUnusedSlot(reservation.node_id, req.params.id);
 
       const refund = await pool.query(
         `SELECT p.gateway, p.status AS payment_status, rr.status AS retry_status
@@ -1478,7 +1512,8 @@ export function createApp(pool, {
       const resv = rows[0];
       if (!resv || resv.user_id !== req.userId) return res.status(404).json({ error: 'not_found' });
       if (resv.status !== S.CONFIRMED) {
-        return res.status(409).json({ error: `reservation is ${resv.status}, not confirmed` });
+        return res.status(409).json({ error: resv.idle_released_at ? 'reservation_released_for_inactivity'
+          : `reservation is ${resv.status}, not confirmed` });
       }
 
       const slotBounds = await pool.query(
@@ -1517,7 +1552,8 @@ export function createApp(pool, {
           return res.status(404).json({ error: 'verify_against_reservation_not_found' });
         }
         if (sibling.status !== S.CONFIRMED) {
-          return res.status(409).json({ error: `verification reservation is ${sibling.status}, not confirmed` });
+          return res.status(409).json({ error: sibling.idle_released_at ? 'reservation_released_for_inactivity'
+            : `verification reservation is ${sibling.status}, not confirmed` });
         }
         if (sibling.node_id === resv.node_id) {
           // Comparing a node against itself proves nothing -- a single
@@ -1567,14 +1603,15 @@ export function createApp(pool, {
       try {
         await claim.query('BEGIN');
         const locked = await claim.query(
-          `SELECT reservation_id, status FROM reservations
+          `SELECT reservation_id, status, idle_released_at FROM reservations
             WHERE reservation_id = ANY($1::uuid[]) AND user_id = $2
             ORDER BY reservation_id FOR UPDATE`,
           [claimedReservationIds, req.userId]);
         if (locked.rows.length !== claimedReservationIds.length ||
             locked.rows.some((row) => row.status !== S.CONFIRMED)) {
           await claim.query('ROLLBACK');
-          return res.status(409).json({ error: 'reservation_not_available_for_job' });
+          return res.status(409).json({ error: locked.rows.some((row) => row.idle_released_at)
+            ? 'reservation_released_for_inactivity' : 'reservation_not_available_for_job' });
         }
         const existingJob = await claim.query(
           'SELECT 1 FROM jobs WHERE reservation_id = ANY($1::uuid[]) LIMIT 1', [claimedReservationIds]);
@@ -1739,44 +1776,78 @@ export function createApp(pool, {
         return res.status(404).json({ error: 'tiebreaker_reservation_not_found' });
       }
       if (tiebreakerResv.status !== S.CONFIRMED) {
-        return res.status(409).json({ error: `tiebreaker reservation is ${tiebreakerResv.status}, not confirmed` });
+        return res.status(409).json({ error: tiebreakerResv.idle_released_at ? 'reservation_released_for_inactivity'
+          : `tiebreaker reservation is ${tiebreakerResv.status}, not confirmed` });
       }
       if (groupJobs.some((j) => j.node_id === tiebreakerResv.node_id)) {
         // A tiebreaker run on either of the two disputing nodes proves
         // nothing -- it would just be that node agreeing with itself again.
         return res.status(400).json({ error: 'tiebreaker requires a third, different node' });
       }
-      const alreadyHasJob = await pool.query(
-        'SELECT 1 FROM jobs WHERE reservation_id = $1', [tiebreakerReservationId]);
-      if (alreadyHasJob.rows[0]) {
-        return res.status(409).json({ error: 'tiebreaker reservation already has a job' });
-      }
-
       // Reuse the ORIGINAL workload's image/command rather than trusting the
       // client to resupply an "identical" one -- the whole point of a
       // tiebreaker is that it ran the same thing the disputing nodes did.
       const { image, command } = groupJobs[0];
       const jobId = crypto.randomUUID();
+      let limits;
+      try {
+        limits = await nodeJobLimits(tiebreakerResv.node_id, groupJobs[0].gpu_requested);
+      } catch (error) {
+        if (error instanceof NodeRefused) return res.status(409).json({ error: error.reason });
+        throw error;
+      }
+      // Claim before contacting the worker so idle release cannot free a
+      // slot after a tiebreaker has already been accepted by the worker.
+      const claim = await pool.connect();
+      try {
+        await claim.query('BEGIN');
+        const locked = await claim.query(
+          'SELECT status, idle_released_at FROM reservations WHERE reservation_id = $1 FOR UPDATE',
+          [tiebreakerReservationId]);
+        const current = locked.rows[0];
+        if (current?.status !== S.CONFIRMED) {
+          await claim.query('ROLLBACK');
+          return res.status(409).json({ error: current?.idle_released_at
+            ? 'reservation_released_for_inactivity' : 'reservation_not_available_for_job' });
+        }
+        const existingJob = await claim.query('SELECT 1 FROM jobs WHERE reservation_id = $1 LIMIT 1',
+          [tiebreakerReservationId]);
+        if (existingJob.rowCount) {
+          await claim.query('ROLLBACK');
+          return res.status(409).json({ error: 'tiebreaker reservation already has a job' });
+        }
+        await claim.query(
+          `INSERT INTO jobs (job_id, reservation_id, image, command, status, started_at, verification_group_id, gpu_requested)
+           VALUES ($1,$2,$3,$4,'starting',now(),$5,$6)`,
+          [jobId, tiebreakerReservationId, image, command, req.params.groupId, groupJobs[0].gpu_requested]);
+        await claim.query("UPDATE reservations SET status='running', updated_at=now() WHERE reservation_id=$1",
+          [tiebreakerReservationId]);
+        await claim.query('COMMIT');
+      } catch (error) {
+        await claim.query('ROLLBACK').catch(() => {});
+        throw error;
+      } finally {
+        claim.release();
+      }
       try {
         await hub.submitJob(tiebreakerResv.node_id, {
           jobId, reservationId: tiebreakerResv.reservation_id, image, command,
           gpu: groupJobs[0].gpu_requested ? ['all'] : [],
-          ...(await nodeJobLimits(tiebreakerResv.node_id, groupJobs[0].gpu_requested)),
+          ...limits,
         });
       } catch (e) {
-        if (e instanceof NodeOffline) return res.status(409).json({ error: 'node_offline' });
-        if (e instanceof NodeRefused) return res.status(409).json({ error: e.reason });
+        if (e instanceof NodeOffline || e instanceof NodeRefused) {
+          await pool.query(
+            `WITH refused AS (DELETE FROM jobs WHERE job_id=$1 AND status='starting' RETURNING reservation_id)
+             UPDATE reservations SET status='confirmed', updated_at=now()
+              WHERE status='running' AND reservation_id IN (SELECT reservation_id FROM refused)`, [jobId]);
+          return res.status(409).json({ error: e instanceof NodeOffline ? 'node_offline' : e.reason });
+        }
         if (e instanceof NodeTimeout) return res.status(504).json({ error: 'node_unresponsive' });
         throw e;
       }
 
-      await pool.query(
-        `INSERT INTO jobs (job_id, reservation_id, image, command, status, started_at, verification_group_id, gpu_requested)
-         VALUES ($1,$2,$3,$4,'running',now(),$5,$6)`,
-        [jobId, tiebreakerResv.reservation_id, image, command, req.params.groupId, groupJobs[0].gpu_requested]);
-      await pool.query(
-        "UPDATE reservations SET status='running', updated_at=now() WHERE reservation_id=$1",
-        [tiebreakerResv.reservation_id]);
+      await pool.query("UPDATE jobs SET status='running' WHERE job_id=$1 AND status='starting'", [jobId]);
 
       jobsSubmittedTotal.inc({ verified: 'tiebreak' });
       res.status(202).json({ job_id: jobId, status: 'running' });
@@ -1895,7 +1966,7 @@ export function createApp(pool, {
   // `razorpay` exposed so index.js can run the periodic refund-retry sweep
   // (payments/refunds.js's processRefundRetries) against the same gateway
   // instance the app itself uses -- not a second one reading env vars again.
-  return { app, hub, paymentGateway: razorpay };
+  return { app, hub, paymentGateway: razorpay, releaseIdleReservation };
 }
 
 // Compares a node's ENROLLED specs (worker/hardware.py's file header: self-
@@ -2222,18 +2293,24 @@ async function commitNodeAndCapture(client, hub, resv) {
 // onJobResult once a real job finishes. Returns a plain result object rather
 // than writing to `res` directly, so callers that are not HTTP handlers (the
 // hub's job-result callback) can use it identically.
-export async function settleReservation(pool, reservationId, outcome, computeSeconds, paymentGateway, expectedStatus) {
+export async function settleReservation(pool, reservationId, outcome, computeSeconds, paymentGateway, expectedStatus,
+  { idleRelease = false } = {}) {
   const client = await pool.connect();
   try {
     await client.query('BEGIN');
     const { rows } = await client.query(
-      'SELECT * FROM reservations WHERE reservation_id = $1 FOR UPDATE', [reservationId]);
+      `SELECT *, idle_release_at <= clock_timestamp() AS idle_release_due
+         FROM reservations WHERE reservation_id = $1 FOR UPDATE`, [reservationId]);
     const resv = rows[0];
     let failure;
     if (!resv) failure = { error: 'not_found', status: 404 };
     else if (!SETTLEMENT[outcome]) failure = { error: 'unknown_outcome', status: 400 };
     else if ((expectedStatus && expectedStatus !== resv.status) || !canTransition(resv.status, outcome)) {
       failure = { error: `cannot settle from ${resv.status}`, status: 409 };
+    }
+    if (idleRelease && !failure) {
+      const job = await client.query('SELECT 1 FROM jobs WHERE reservation_id = $1 LIMIT 1', [reservationId]);
+      if (!resv.idle_release_due || job.rowCount) failure = { error: 'idle_release_not_available', status: 409 };
     }
     if (failure) {
       await client.query('ROLLBACK');
@@ -2252,7 +2329,8 @@ export async function settleReservation(pool, reservationId, outcome, computeSec
     let chargePaise = 0;
     if (rule === 'settle_full') chargePaise = resv.quoted_paise;
     else if (rule === 'settle_metered') {
-      chargePaise = meteredCharge(resv.quoted_paise, resv.price_paise_hr, computeSeconds ?? 0);
+      chargePaise = meteredCharge(resv.quoted_paise, resv.price_paise_hr, computeSeconds ?? 0,
+        idleRelease ? { minimumMinutes: 0 } : undefined);
     } // refund_full and refund_per_policy leave chargePaise at 0
 
     const txn = await client.query(
@@ -2276,8 +2354,20 @@ export async function settleReservation(pool, reservationId, outcome, computeSec
     }
 
     await client.query(
-      'UPDATE reservations SET status=$2, updated_at=now() WHERE reservation_id=$1',
-      [resv.reservation_id, outcome]);
+      `UPDATE reservations SET status=$2, updated_at=now(),
+         idle_released_at=CASE WHEN $3::boolean THEN now() ELSE idle_released_at END
+       WHERE reservation_id=$1`,
+      [resv.reservation_id, outcome, idleRelease]);
+
+    // Persist the refund with automatic settlement so a restart between
+    // releasing the booking and contacting the payment gateway cannot lose it.
+    if (idleRelease && refund > 0) {
+      await client.query(
+        `INSERT INTO refund_retries (payment_id, reservation_id, gateway_ref, amount_paise)
+         SELECT payment_id, reservation_id, gateway_ref, $2 FROM payments
+          WHERE reservation_id = $1 AND status = 'captured' AND gateway = 'razorpay'
+         ON CONFLICT (payment_id) DO NOTHING`, [reservationId, refund]);
+    }
 
     // providers.rep_jobs_total/rep_jobs_failed were being read by the
     // scheduler (marketplace/nodeStore.js) and NEVER written anywhere --
@@ -2301,7 +2391,7 @@ export async function settleReservation(pool, reservationId, outcome, computeSec
     // refund is correct regardless of whether the external call to give it
     // back succeeded yet), it is logged loudly for manual follow-up instead
     // -- the same posture as the verify endpoint's compensating-refund path.
-    if (refund > 0 && paymentGateway?.isConfigured) {
+    if (!idleRelease && refund > 0 && paymentGateway?.isConfigured) {
       const paid = await pool.query(
         `SELECT payment_id, gateway_ref FROM payments WHERE reservation_id = $1 AND status = 'captured'
            AND gateway = 'razorpay' LIMIT 1`,
@@ -2315,6 +2405,7 @@ export async function settleReservation(pool, reservationId, outcome, computeSec
     }
 
     return { reservation_id: resv.reservation_id, status: outcome,
+             ...(idleRelease ? { node_id: resv.node_id } : {}),
              charged_paise: chargePaise, refunded_paise: refund };
   } catch (e) {
     await client.query('ROLLBACK').catch(() => {});

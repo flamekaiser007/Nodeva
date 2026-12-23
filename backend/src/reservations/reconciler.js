@@ -136,3 +136,18 @@ export async function retryJobCancellations(pool, hub) {
   await Promise.allSettled(rows.filter((job) => hub.isOnline(job.node_id))
     .map((job) => hub.cancelJob(job.node_id, job.job_id)));
 }
+
+export async function releaseIdleReservations(pool, release, batchSize = 20) {
+  const { rows } = await pool.query(
+    `SELECT r.reservation_id FROM reservations r
+      WHERE r.status = 'confirmed' AND r.idle_release_at <= now()
+        AND NOT EXISTS (SELECT 1 FROM jobs j WHERE j.reservation_id = r.reservation_id)
+      ORDER BY r.idle_release_at, r.reservation_id
+      LIMIT $1`, [batchSize]);
+
+  // Settlement locks and rechecks each reservation. A job or a change to
+  // the opt-in may win the race between this scan and settlement.
+  const results = await Promise.allSettled(rows.map(({ reservation_id }) => release(reservation_id)));
+  const failures = results.filter((result) => result.status === 'rejected');
+  if (failures.length) throw new AggregateError(failures.map((result) => result.reason), 'Idle reservation release failed');
+}

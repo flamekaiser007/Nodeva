@@ -9,6 +9,7 @@ export function jobCapacityError(error) {
     docker_unavailable_on_worker: 'Docker is unavailable on the provider’s worker.',
     gpu_unavailable_on_node: 'The selected machine has no available GPU runtime. Choose a CPU-compatible job or another machine.',
     gpu_unavailable_on_worker: 'The GPU runtime became unavailable on the provider’s worker.',
+    reservation_released_for_inactivity: 'A booking was released because no job was submitted in time. Check My Reservations under History.',
   }
   return messages[error.message] ?? error.message
 }
