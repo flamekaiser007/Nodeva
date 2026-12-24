@@ -180,7 +180,7 @@ export default function ProviderDashboard() {
 
           {(existingNodeId || nodes.length > 0) && <div className="grid gap-3">
             {existingNodeId && <p role="status" className="text-sm text-neutral-600">This identity is already enrolled. Reconnect the worker for machine <code>{existingNodeId}</code> below.</p>}
-            {nodes.map((n) => <NodeCard key={n.node_id} node={n} onRetired={load}
+            {nodes.map((n) => <NodeCard key={n.node_id} node={n} onRefresh={load}
               onSchedule={() => openCalendar(n.node_id)} />)}
           </div>}
         </section>
@@ -384,7 +384,7 @@ function Stat({ label, value }) {
   )
 }
 
-function NodeCard({ node, onRetired, onSchedule }) {
+function NodeCard({ node, onRefresh, onSchedule }) {
   const [isWindows, setIsWindows] = useState(defaultIsWindows)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState(null)
@@ -399,7 +399,7 @@ function NodeCard({ node, onRetired, onSchedule }) {
     setBusy(true); setError(null)
     try {
       await api.retireNode(node.node_id)
-      onRetired?.()
+      onRefresh()
     } catch (e) {
       setError(e.message)
       setBusy(false)
@@ -442,7 +442,8 @@ function NodeCard({ node, onRetired, onSchedule }) {
       </div>
       {error && <p role="alert" className="mt-2 text-sm text-red-700">{error}</p>}
 
-      <details className="provider-disclosure mt-4 border-t border-[#ccdfd1] text-sm">
+      <RamReserve node={node} onSaved={onRefresh} />
+      <details className="provider-disclosure border-t border-[#ccdfd1] text-sm">
         <summary className="py-3 font-medium text-[#142b24]">Worker diagnostics</summary>
         <MachineReadiness node={node} />
         {gpu && (
@@ -477,6 +478,69 @@ function NodeCard({ node, onRetired, onSchedule }) {
         </div>
       )}
     </article>
+  )
+}
+
+function RamReserve({ node, onSaved }) {
+  const [draft, setDraft] = useState(null)
+  const [saving, setSaving] = useState(false)
+  const [message, setMessage] = useState(null)
+  const total = node.heartbeat?.ram_mb
+  const saved = node.reserved_ram_mb ?? 1024
+  const value = draft ?? String(saved / 1024)
+  const reserve = Math.round(Number(value) * 1024)
+  const available = node.online && total > 1024
+  const valid = reserve >= 1024 && reserve < total
+  const limit = Math.min(node.ram_mb, node.heartbeat?.job_capacity?.ram_mb ?? 0, total - reserve)
+  const booked = node.bookings?.some((booking) => booking.status === 'running' ||
+    (booking.status !== 'completed' && booking.end > Date.now()))
+
+  async function save(event) {
+    event.preventDefault()
+    if (!valid || saving || booked) return
+    setSaving(true)
+    setMessage(null)
+    try {
+      await api.setRamReserve(node.node_id, reserve)
+      await onSaved()
+      setDraft(null)
+      setMessage('RAM setting saved.')
+    } catch (error) {
+      setMessage(error.message === 'ram_reserve_has_bookings'
+        ? 'Wait until current and upcoming bookings finish before changing RAM.'
+        : error.message === 'host_ram_unavailable' ? 'Reconnect the worker to report total RAM.' : error.message)
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  return (
+    <details className="provider-disclosure mt-4 border-t border-[#ccdfd1] text-sm">
+      <summary className="py-3 font-medium text-[#142b24]">RAM to keep for yourself · {formatMemory(saved)}</summary>
+      <form onSubmit={save} className="mb-3 space-y-3 rounded-lg bg-white p-3">
+        <p className="text-xs text-neutral-600">Keep at least 1 GB for your apps and operating system. Docker and your listing can further limit renter jobs.</p>
+        {available ? (
+          <>
+            <div className="flex flex-wrap items-end gap-3">
+              <label className="grid gap-1 font-medium">RAM to keep (GB)
+                <input type="number" min="1" step="any" required value={value} disabled={saving || booked}
+                  onChange={(event) => { setDraft(event.target.value); setMessage(null) }}
+                  className="w-28 rounded-md border border-[#baccbf] px-3 py-2 disabled:opacity-60" />
+              </label>
+              <button type="submit" disabled={!valid || reserve === saved || saving || booked}
+                className="rounded-lg bg-[#153c32] px-3 py-2 font-semibold text-white disabled:opacity-50">
+                {saving ? 'Saving…' : 'Save RAM'}
+              </button>
+            </div>
+            <p className="text-sm text-[#153c32]">Total RAM {formatMemory(total)} · {valid
+              ? `Renters can use up to ${formatMemory(limit)}`
+              : 'Choose at least 1 GB and less than the total RAM.'}</p>
+            {booked && <p className="text-xs text-neutral-600">You can change RAM after current and upcoming bookings finish.</p>}
+          </>
+        ) : <p>Connect a worker that reports your machine’s total RAM to change this setting.</p>}
+        {message && <p role="status">{message}</p>}
+      </form>
+    </details>
   )
 }
 

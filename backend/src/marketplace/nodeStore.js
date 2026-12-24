@@ -50,7 +50,7 @@ async function busySlotsByNode(pool, nodeIds, from) {
  */
 export async function browseCatalogue(pool, hub, { now = new Date() } = {}) {
   const { rows } = await pool.query(
-    `SELECT n.node_id, n.gpu_model, n.gpu_vram_mb, n.cpu_cores, n.ram_mb,
+    `SELECT n.node_id, n.gpu_model, n.gpu_vram_mb, n.cpu_cores, n.ram_mb, n.reserved_ram_mb,
             n.price_paise_hr, n.perf_score, n.status,
             p.rep_jobs_total, p.rep_jobs_failed
        FROM compute_nodes n
@@ -96,6 +96,7 @@ export async function browseCatalogue(pool, hub, { now = new Date() } = {}) {
       gpu_vram_mb: r.gpu_vram_mb,
       cpu_cores: r.cpu_cores,
       ram_mb: r.ram_mb,
+      reserved_ram_mb: r.reserved_ram_mb,
       price_paise_hr: r.price_paise_hr,
       perf_score: r.perf_score,
       // Same neutral prior as searchCandidates -- a brand-new provider must
@@ -114,7 +115,7 @@ export async function searchCandidates(pool, hub, req, { includeLaterWindows = f
   // scoring logic stays in scheduler.js so it is shared with tests that don't
   // touch a database at all.
   const { rows } = await pool.query(
-    `SELECT n.node_id, n.gpu_model, n.gpu_vram_mb, n.cpu_cores, n.ram_mb,
+    `SELECT n.node_id, n.gpu_model, n.gpu_vram_mb, n.cpu_cores, n.ram_mb, n.reserved_ram_mb,
             n.price_paise_hr, n.perf_score, n.status,
             p.rep_jobs_total, p.rep_jobs_failed
        FROM compute_nodes n
@@ -162,6 +163,7 @@ export async function searchCandidates(pool, hub, req, { includeLaterWindows = f
       gpu_vram_mb: r.gpu_vram_mb,
       cpu_cores: r.cpu_cores,
       ram_mb: r.ram_mb,
+      reserved_ram_mb: r.reserved_ram_mb,
       price_paise_hr: r.price_paise_hr,
       perf_score: r.perf_score,
       // No verified track record yet defaults to a neutral prior rather than

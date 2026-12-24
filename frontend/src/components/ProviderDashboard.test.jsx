@@ -9,6 +9,7 @@ vi.mock('../api', () => ({
     becomeProvider: vi.fn(),
     enrollNode: vi.fn(),
     retireNode: vi.fn(),
+    setRamReserve: vi.fn(),
     addAvailability: vi.fn(),
   },
   // Not part of `api` -- the printed run command needs the backend's real
@@ -334,6 +335,24 @@ test('an offline node shows its node_id and the exact run command', async () => 
   expect(screen.getByText(/--node-id node-1/)).toBeInTheDocument()
   expect(screen.getByText(/^nodeva-worker /)).toBeInTheDocument()
   expect(screen.getByText(/--price-paise-hr 4300/)).toBeInTheDocument()
+})
+
+test('providers can preview and save RAM to keep for themselves', async () => {
+  const machine = { ram_mb: 8192, heartbeat: { ram_mb: 8192, job_capacity: { ram_mb: 7168 } } }
+  api.providerDashboard.mockResolvedValue(dashboardWithOneNode(machine))
+  api.setRamReserve.mockResolvedValue({ reserved_ram_mb: 3072 })
+  render(<ProviderDashboard />)
+  fireEvent.click(await screen.findByText(/RAM to keep for yourself/))
+  const input = screen.getByLabelText('RAM to keep (GB)')
+  fireEvent.change(input, { target: { value: '8' } })
+  expect(screen.getByRole('button', { name: 'Save RAM' })).toBeDisabled()
+  fireEvent.change(input, { target: { value: '3' } })
+  expect(screen.getByText(/Renters can use up to 5 GB/)).toBeVisible()
+  api.providerDashboard.mockResolvedValue(dashboardWithOneNode({ ...machine, reserved_ram_mb: 3072 }))
+  fireEvent.click(screen.getByRole('button', { name: 'Save RAM' }))
+  expect(await screen.findByText('RAM setting saved.')).toBeVisible()
+  expect(api.setRamReserve).toHaveBeenCalledWith('node-1', 3072)
+  expect(input).toHaveValue(3)
 })
 
 test('an online node does not show the offline run-command hint', async () => {

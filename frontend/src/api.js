@@ -155,6 +155,9 @@ export const api = {
   // a paying user's in-progress booking.
   runReadinessTest: (nodeId) => request(`/nodes/${nodeId}/readiness-test`, { method: 'POST' }),
   retireNode: (nodeId) => request(`/nodes/${nodeId}/retire`, { method: 'POST' }),
+  setRamReserve: (nodeId, reserved_ram_mb) => request(`/nodes/${nodeId}/ram-reserve`, {
+    method: 'PATCH', body: JSON.stringify({ reserved_ram_mb }),
+  }),
 
   addAvailability: (nodeId, window_start, window_end) =>
     request(`/nodes/${nodeId}/availability`, {

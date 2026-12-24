@@ -368,7 +368,8 @@ export function createApp(pool, {
 
   async function liveResources(node) {
     const hb = await readHeartbeat(node.id ?? node.node_id);
-    return { ...node, ...rentableResources(node, hb) };
+    const { reserved_ram_mb, ...publicNode } = node;
+    return { ...publicNode, ...rentableResources(node, hb) };
   }
 
   async function rentableNodes(nodes) {
@@ -378,7 +379,7 @@ export function createApp(pool, {
 
   async function nodeJobLimits(nodeId, useGpu) {
     const { rows } = await pool.query(
-      'SELECT node_id, cpu_cores, ram_mb, gpu_model, gpu_vram_mb FROM compute_nodes WHERE node_id=$1',
+      'SELECT node_id, cpu_cores, ram_mb, reserved_ram_mb, gpu_model, gpu_vram_mb FROM compute_nodes WHERE node_id=$1',
       [nodeId]);
     const node = await liveResources(rows[0]);
     if (!node.cpu_cores || !node.ram_mb) throw new NodeRefused('worker_capacity_unavailable');
@@ -594,7 +595,7 @@ export function createApp(pool, {
       const provider = providerRow.rows[0];
 
       const nodesResult = await pool.query(
-        `SELECT node_id, gpu_model, gpu_vram_mb, cpu_cores, ram_mb, price_paise_hr,
+        `SELECT node_id, gpu_model, gpu_vram_mb, cpu_cores, ram_mb, reserved_ram_mb, price_paise_hr,
                 status, cuda_version, last_seen_at, created_at, encode(public_key, 'hex') AS public_key_hex
            FROM compute_nodes
           WHERE provider_id = $1 AND status <> 'draining'
@@ -841,6 +842,45 @@ export function createApp(pool, {
     }
   });
 
+  app.patch('/nodes/:id/ram-reserve', auth, async (req, res, next) => {
+    const reserve = req.body?.reserved_ram_mb;
+    if (!Number.isSafeInteger(reserve) || reserve < 1024) {
+      return res.status(400).json({ error: 'invalid_ram_reserve' });
+    }
+    let client;
+    try {
+      client = await pool.connect();
+      await client.query('BEGIN');
+      const { rows: [node] } = await client.query(
+        `SELECT n.node_id FROM compute_nodes n JOIN providers p USING (provider_id)
+          WHERE n.node_id=$1 AND p.user_id=$2 AND n.status <> 'draining' FOR UPDATE OF n`,
+        [req.params.id, req.userId]);
+      if (!node) return res.status(404).json({ error: 'not_found' });
+      const hb = await readHeartbeat(node.node_id);
+      if (!hub.isOnline(node.node_id) || !Number.isSafeInteger(hb?.ram_mb)) {
+        return res.status(409).json({ error: 'host_ram_unavailable' });
+      }
+      if (reserve >= hb.ram_mb || reserve > 2147483647) {
+        return res.status(400).json({ error: 'invalid_ram_reserve' });
+      }
+      const bookings = await client.query(
+        `SELECT 1 FROM reservations WHERE node_id=$1 AND status IN ('held','confirmed','running')
+           AND (status='running' OR upper(slot)>now()) LIMIT 1`, [node.node_id]);
+      if (bookings.rowCount) return res.status(409).json({ error: 'ram_reserve_has_bookings' });
+      await client.query('UPDATE compute_nodes SET reserved_ram_mb=$2 WHERE node_id=$1', [node.node_id, reserve]);
+      await client.query('COMMIT');
+      client.release();
+      client = null;
+      res.json({ reserved_ram_mb: reserve });
+    } catch (error) { next(error); }
+    finally {
+      if (client) {
+        await client.query('ROLLBACK').catch(() => {});
+        client.release();
+      }
+    }
+  });
+
   // Removes a node from "My Machines" / search without deleting the row --
   // compute_nodes is referenced by reservations with ON DELETE RESTRICT
   // (migrations/001_init.sql), so a real DELETE would either fail outright
@@ -984,7 +1024,7 @@ export function createApp(pool, {
       await expireStaleHolds(pool, { nodeId: node_id });
 
       const nodeRow = await pool.query(
-        `SELECT n.node_id, n.price_paise_hr, n.cpu_cores, n.ram_mb, n.gpu_model, n.gpu_vram_mb, n.status,
+        `SELECT n.node_id, n.price_paise_hr, n.cpu_cores, n.ram_mb, n.reserved_ram_mb, n.gpu_model, n.gpu_vram_mb, n.status,
                 EXISTS (
                   SELECT 1 FROM node_availability a
                    WHERE a.node_id = n.node_id
@@ -1052,15 +1092,25 @@ export function createApp(pool, {
         return res.status(502).json({ error: `invalid_receipt:${admission.reason}` });
       }
 
-      await pool.query(
-        `INSERT INTO reservations
+      // Serialize with RAM changes after the worker round trip. If the
+      // provider changed the reserve in flight, discard the stale hold.
+      const inserted = await pool.query(
+        `WITH current_node AS (
+           SELECT node_id FROM compute_nodes WHERE node_id=$2 AND status='online'
+             AND reserved_ram_mb IS NOT DISTINCT FROM $12::integer FOR UPDATE
+         )
+         INSERT INTO reservations
            (reservation_id, node_id, user_id, slot, price_paise_hr, quoted_paise,
             status, receipt_sig, receipt_body, hold_expires_at, reserved_gpu_model)
-         VALUES ($1,$2,$3, tstzrange($4,$5), $6,$7, 'held', $8,$9, $10,$11)`,
+         SELECT $1,node_id,$3,tstzrange($4,$5),$6,$7,'held',$8,$9,$10,$11 FROM current_node`,
         [reservationId, node_id, user_id, new Date(starts_at), new Date(ends_at),
          pricePaiseHr, quotedPaise,
          Buffer.from(receiptMsg.signature_hex, 'hex'), receiptMsg.body,
-         new Date(receiptMsg.body.hold_expires_at), capacity.gpu_model]);
+         new Date(receiptMsg.body.hold_expires_at), capacity.gpu_model, nodeRow.rows[0].reserved_ram_mb]);
+      if (!inserted.rowCount) {
+        await hub.releaseReservation(node_id, reservationId).catch(() => {});
+        return res.status(409).json({ error: 'worker_capacity_changed' });
+      }
 
       reservationsCreatedTotal.inc();
       res.status(201).json({
@@ -1994,7 +2044,7 @@ function checkHardwareMismatch(declared, heartbeat) {
   if (heartbeat.job_capacity?.cpu_cores != null && declared.cpu_cores > heartbeat.job_capacity.cpu_cores) {
     mismatches.push({ field: 'cpu_cores', declared: declared.cpu_cores, reported: heartbeat.job_capacity.cpu_cores });
   }
-  if (heartbeat.job_capacity?.ram_mb != null && declared.ram_mb > heartbeat.job_capacity.ram_mb) {
+  if (declared.reserved_ram_mb == null && heartbeat.job_capacity?.ram_mb != null && declared.ram_mb > heartbeat.job_capacity.ram_mb) {
     mismatches.push({ field: 'ram_mb', declared: declared.ram_mb, reported: heartbeat.job_capacity.ram_mb });
   }
   if (heartbeat.gpu?.vram_total_mb != null

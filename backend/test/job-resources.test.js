@@ -133,7 +133,7 @@ async function signUp(label) {
 }
 
 /** Enrolls a node with the given specs and books+confirms an hour on it. */
-async function setUpConfirmedReservation({ cpuCores, ramMb, buyer = null, gpu = null }) {
+async function setUpConfirmedReservation({ cpuCores, ramMb, buyer = null, gpu = null, beforeBooking }) {
   buyer ??= await signUp('buyer');
   const providerAuth = await signUp('provider');
   await fetch(`${base}/providers/me`, { method: 'POST', headers: authed(providerAuth.token) });
@@ -150,7 +150,7 @@ async function setUpConfirmedReservation({ cpuCores, ramMb, buyer = null, gpu = 
   const worker = new HonestWorker(node_id, kp);
   await worker.connect(hub);
 
-  worker.sock.receive({ type: TYPE.HEARTBEAT, gpu,
+  worker.sock.receive({ type: TYPE.HEARTBEAT, gpu, ram_mb: ramMb,
     job_capacity: { cpu_cores: cpuCores, ram_mb: ramMb - 1024 } });
   const startsAt = Date.now() + 2000;
   const availability = await fetch(`${base}/nodes/${node_id}/availability`, {
@@ -158,6 +158,7 @@ async function setUpConfirmedReservation({ cpuCores, ramMb, buyer = null, gpu = 
     body: JSON.stringify({ window_start: startsAt, window_end: startsAt + 3_600_000 }),
   });
   assert.equal(availability.status, 201);
+  await beforeBooking?.({ providerAuth, buyer, node_id, startsAt });
   const reserveRes = await json(await fetch(`${base}/reservations`, {
     method: 'POST', headers: { ...authed(buyer.token), 'content-type': 'application/json' },
     body: JSON.stringify({ node_id, starts_at: startsAt, ends_at: startsAt + 3_600_000 }),
@@ -166,8 +167,30 @@ async function setUpConfirmedReservation({ cpuCores, ramMb, buyer = null, gpu = 
     method: 'POST', headers: authed(buyer.token),
   });
   await new Promise((resolve) => setTimeout(resolve, Math.max(0, startsAt - Date.now() + 1)));
-  return { buyer, worker, reservation_id: reserveRes.reservation_id };
+  return { buyer, worker, providerAuth, reservation_id: reserveRes.reservation_id };
 }
+
+test('only the provider can set a RAM reserve and the job respects the advertised limit', { skip }, async () => {
+  const setReserve = (nodeId, user, mb) => fetch(`${base}/nodes/${nodeId}/ram-reserve`, {
+    method: 'PATCH', headers: { ...authed(user.token), 'content-type': 'application/json' },
+    body: JSON.stringify({ reserved_ram_mb: mb }),
+  });
+  const { buyer, worker, providerAuth, reservation_id } = await setUpConfirmedReservation({
+    cpuCores: 4, ramMb: 8192,
+    async beforeBooking({ providerAuth, buyer, node_id }) {
+      assert.equal((await setReserve(node_id, buyer, 3072)).status, 404);
+      assert.equal((await setReserve(node_id, providerAuth, 8192)).status, 400);
+      assert.equal((await setReserve(node_id, providerAuth, 3072)).status, 200);
+      const { nodes } = await json(await fetch(`${base}/nodes`));
+      const listing = nodes.find((node) => node.id === node_id);
+      assert.equal(listing.ram_mb, 5120);
+      assert.equal(listing.reserved_ram_mb, undefined);
+    },
+  });
+  assert.equal((await setReserve(worker.nodeId, providerAuth, 4096)).status, 409);
+  assert.equal((await submitJob(buyer, reservation_id)).status, 202);
+  assert.equal(worker.jobSubmit.memory_mb, 5120);
+});
 
 async function submitJob(buyer, reservationId, partnerId, useGpu = false) {
   return fetch(`${base}/reservations/${reservationId}/jobs`, {
