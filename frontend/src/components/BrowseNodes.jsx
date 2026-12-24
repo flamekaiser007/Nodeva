@@ -1,4 +1,5 @@
 import { formatMemory } from '../lib/resources'
+import { nextLocalDayStart } from '../lib/datetime'
 import { useEffect, useState } from 'react'
 import { api } from '../api'
 import BookableCalendar from './BookableCalendar'
@@ -53,8 +54,32 @@ function formatWindow(ms) {
   })
 }
 
-function durationHours(start, end) {
-  return Math.round(((end - start) / 3_600_000) * 10) / 10
+function dailySlots(windows) {
+  const slots = []
+  for (const window of windows) {
+    let start = window.start
+    while (start < window.end) {
+      const end = Math.min(nextLocalDayStart(start), window.end)
+      slots.push({ start, end })
+      start = end
+    }
+  }
+  // Keep the longest option when a provider's windows overlap. Each slot
+  // must still fit inside a single provider window for the API to accept it.
+  slots.sort((a, b) => a.start - b.start || b.end - a.end)
+  let coveredUntil = -Infinity
+  return slots.filter((slot) => {
+    if (slot.end <= coveredUntil) return false
+    coveredUntil = slot.end
+    return true
+  })
+}
+
+function durationLabel(start, end) {
+  const minutes = Math.ceil((end - start) / 60_000)
+  const hours = Math.floor(minutes / 60)
+  if (!hours) return `${minutes} min`
+  return minutes % 60 ? `${hours}h ${minutes % 60} min` : `${hours}h`
 }
 
 export default function BrowseNodes({ onReserve, reservingId }) {
@@ -194,13 +219,13 @@ export default function BrowseNodes({ onReserve, reservingId }) {
                   Book a free window
                 </div>
                 <div className="mt-1.5 grid gap-1.5">
-                  {n.availability.map((w) => (
+                  {dailySlots(n.availability).map((w) => (
                     <div key={`${w.start}-${w.end}`}
                       className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-neutral-50 px-3 py-2 text-sm">
                       <span className="text-neutral-600">
                         {formatWindow(w.start)} → {formatWindow(w.end)}
                         <span className="ml-1 text-neutral-400">
-                          ({durationHours(w.start, w.end)}h)
+                          ({durationLabel(w.start, w.end)})
                         </span>
                       </span>
                       <button

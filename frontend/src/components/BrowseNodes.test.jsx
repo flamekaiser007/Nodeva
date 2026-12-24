@@ -12,7 +12,7 @@ import BrowseNodes from './BrowseNodes'
 const HOUR = 3_600_000
 
 function node(overrides = {}) {
-  const start = Date.now() + HOUR
+  const start = new Date(2030, 0, 1, 9).getTime()
   return {
     id: 'node-1', gpu_model: 'RTX 4090', gpu_vram_mb: 24576, cpu_cores: 16,
     ram_mb: 32768, price_paise_hr: 4300, reliability: 0.95, rep_jobs_total: 20,
@@ -70,7 +70,7 @@ test('renting a window passes that exact node and window up', async () => {
 })
 
 test('a machine with several windows offers each one separately', async () => {
-  const start = Date.now() + HOUR
+  const start = new Date(2030, 0, 1, 9).getTime()
   api.listNodes.mockResolvedValue({
     nodes: [node({
       availability: [
@@ -82,6 +82,37 @@ test('a machine with several windows offers each one separately', async () => {
   render(<BrowseNodes onReserve={() => {}} reservingId={null} />)
 
   expect(await screen.findAllByRole('button', { name: /rent this window/i })).toHaveLength(2)
+})
+
+test('three calendar days offer three independent bookings with the original boundaries', async () => {
+  const start = new Date(2030, 0, 1, 9).getTime()
+  const dayTwo = new Date(2030, 0, 2).getTime()
+  const dayThree = new Date(2030, 0, 3).getTime()
+  const end = new Date(2030, 0, 3, 18).getTime()
+  const n = node({ availability: [{ start, end }] })
+  const onReserve = vi.fn()
+  api.listNodes.mockResolvedValue({ nodes: [n] })
+  render(<BrowseNodes onReserve={onReserve} reservingId={null} />)
+  const buttons = await screen.findAllByRole('button', { name: /rent this window/i })
+  expect(buttons).toHaveLength(3)
+  for (const button of buttons) await userEvent.click(button)
+  expect(onReserve.mock.calls.map(([, slot]) => slot)).toEqual([
+    { start, end: dayTwo },
+    { start: dayTwo, end: dayThree },
+    { start: dayThree, end },
+  ])
+})
+
+test('a shorter window covered by another does not add a duplicate option', async () => {
+  const start = new Date(2030, 0, 1, 18, 55).getTime()
+  const n = node({ availability: [
+    { start, end: start + 300_000 },
+    { start, end: start + 420_000 },
+  ] })
+  api.listNodes.mockResolvedValue({ nodes: [n] })
+  render(<BrowseNodes onReserve={() => {}} reservingId={null} />)
+  expect(await screen.findAllByRole('button', { name: /rent this window/i })).toHaveLength(1)
+  expect(screen.getByText('(7 min)')).toBeVisible()
 })
 
 test('the empty state explains WHY nothing is listed', async () => {
