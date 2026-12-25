@@ -52,7 +52,7 @@ In Terminal, create a virtual environment and install the worker. If you used th
 ```sh
 python3 -m venv "$HOME/.nodeva-venv"
 source "$HOME/.nodeva-venv/bin/activate"
-python -m pip install --upgrade 'nodeva-worker @ git+https://github.com/flamekaiser007/Nodeva.git@2547dc637610a506c1250c9871b87e190ecf6c21#subdirectory=worker'
+python -m pip install --upgrade 'nodeva-worker @ git+https://github.com/flamekaiser007/Nodeva.git@177fee6e635917d7daa56ce390936713425a96cd#subdirectory=worker'
 nodeva-identity
 ```
 
