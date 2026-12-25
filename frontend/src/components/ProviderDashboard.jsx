@@ -7,7 +7,7 @@ import { nextLocalDayStart, toDatetimeLocalValue } from '../lib/datetime'
 const rupees = new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR' })
 
 // Keep manual installs on the worker revision tested with the deployed backend.
-const workerPackage = 'nodeva-worker @ git+https://github.com/flamekaiser007/Nodeva.git@f26d999adaf3fefbf11fdfb9da84733db1f8be99#subdirectory=worker'
+const workerPackage = 'nodeva-worker @ git+https://github.com/flamekaiser007/Nodeva.git@d2eccab77067c872bc6350e7fa7ba387dfb171d2#subdirectory=worker'
 
 const macDockerInstallers = [
   { label: 'Apple silicon (.dmg)', url: 'https://desktop.docker.com/mac/main/arm64/Docker.dmg' },
@@ -26,7 +26,7 @@ const terminalSetups = [
     tools: 'winget install --exact --id Python.Python.3.13 --source winget\nwinget install --exact --id Git.Git --source winget',
     toolsHelp: 'Skip the Python command if you already have Python 3.13, and the Git command if Git is installed. Reopen PowerShell after installation so it can find both tools.',
     environment: 'py -3.13 -m venv "$HOME\\.nodeva-venv"',
-    install: '& "$HOME\\.nodeva-venv\\Scripts\\python.exe" -m pip install',
+    install: '& "$HOME\\.nodeva-venv\\Scripts\\python.exe" -m pip install --upgrade',
     identity: '& "$HOME\\.nodeva-venv\\Scripts\\nodeva-identity.exe"',
   },
   {
@@ -41,7 +41,7 @@ const terminalSetups = [
     tools: 'sudo apt update && sudo apt install python3 python3-venv git',
     toolsHelp: 'Use these commands on Ubuntu or Debian. On other distributions, use your package manager to install Python with pip and venv, plus Git. Make sure python3 --version reports Python 3.11 or newer.',
     environment: 'python3 -m venv "$HOME/.nodeva-venv" &&\nsource "$HOME/.nodeva-venv/bin/activate"',
-    install: 'python -m pip install',
+    install: 'python -m pip install --upgrade',
     identity: 'nodeva-identity',
   },
 ]
@@ -1085,7 +1085,7 @@ function MacSetup() {
         <li className="space-y-2">
           <h3 className="font-semibold text-[#153c32]">Install the worker and get your public identity</h3>
           <p>The first line installs the worker. After it succeeds, the second prints the public identity for this Mac.</p>
-          <CommandSnippet command={`python -m pip install "${workerPackage}" &&\nnodeva-identity`} copyLabel="Copy Mac worker install and identity commands" />
+          <CommandSnippet command={`python -m pip install --upgrade "${workerPackage}" &&\nnodeva-identity`} copyLabel="Copy Mac worker install and identity commands" />
         </li>
         <li className="space-y-2">
           <h3 className="font-semibold text-[#153c32]">Enroll the Mac and start sharing</h3>
