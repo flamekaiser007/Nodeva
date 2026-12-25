@@ -105,6 +105,27 @@ test('bookings run for 24 hours from the first available time and stop at the pr
   ])
 })
 
+test('renters can book fewer GPU hours on one day and keep the other day intact', async () => {
+  const start = new Date(2030, 0, 1, 10, 1).getTime()
+  const nextDay = start + 24 * HOUR
+  const end = nextDay + 2 * HOUR + 30 * 60_000
+  const onReserve = vi.fn()
+  api.listNodes.mockResolvedValue({ nodes: [node({ availability: [{ start, end }] })] })
+  render(<BrowseNodes onReserve={onReserve} reservingId={null} />)
+  const [first, second] = await screen.findAllByRole('combobox', { name: /duration for/i })
+  await userEvent.selectOptions(first, '3')
+  expect(screen.getByText('Estimated total ₹129.00')).toBeVisible()
+  expect(second).toHaveValue('0')
+  expect(Array.from(second.options, option => option.value)).toEqual(['0', '1', '2'])
+  const buttons = screen.getAllByRole('button', { name: /rent this window/i })
+  await userEvent.click(buttons[0])
+  await userEvent.click(buttons[1])
+  expect(onReserve.mock.calls.map(([, slot]) => slot)).toEqual([
+    { start, end: start + 3 * HOUR },
+    { start: nextDay, end },
+  ])
+})
+
 test('a shorter window covered by another does not add a duplicate option', async () => {
   const start = new Date(2030, 0, 1, 18, 55).getTime()
   const n = node({ availability: [

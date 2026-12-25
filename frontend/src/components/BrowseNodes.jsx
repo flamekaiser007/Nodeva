@@ -53,7 +53,8 @@ function formatWindow(ms) {
   })
 }
 
-const BOOKING_DAY_MS = 24 * 60 * 60 * 1000
+const HOUR_MS = 60 * 60 * 1000
+const BOOKING_DAY_MS = 24 * HOUR_MS
 
 function dailySlots(windows) {
   const slots = []
@@ -81,6 +82,40 @@ function durationLabel(start, end) {
   const hours = Math.floor(minutes / 60)
   if (!hours) return `${minutes} min`
   return minutes % 60 ? `${hours}h ${minutes % 60} min` : `${hours}h`
+}
+
+function BookingWindow({ slot, node, reservingId, onReserve }) {
+  const [hours, setHours] = useState(0)
+  const { start, end } = slot
+  const shorterOptions = Math.ceil((end - start) / HOUR_MS) - 1
+  const selectedEnd = hours ? start + hours * HOUR_MS : end
+  const disabled = Boolean(reservingId)
+
+  return (
+    <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-neutral-50 px-3 py-2 text-sm">
+      <div className="text-neutral-600">
+        {formatWindow(start)} → {formatWindow(selectedEnd)}
+        <span className="ml-1 text-neutral-500">({durationLabel(start, selectedEnd)})</span>
+        {hours > 0 && <p className="text-xs text-[#285d4c]">Estimated total ₹{(node.price_paise_hr * hours / 100).toFixed(2)}</p>}
+      </div>
+      <div className="flex flex-wrap items-center gap-2">
+        {shorterOptions > 0 && (
+          <select aria-label={`Duration for ${formatWindow(start)}`} value={hours} disabled={disabled}
+            onChange={(event) => setHours(Number(event.target.value))}
+            className="rounded-lg border border-[#baccbf] bg-white px-2 py-1.5 text-[#153c32]">
+            <option value={0}>Full window</option>
+            {Array.from({ length: shorterOptions }, (_, index) => (
+              <option key={index} value={index + 1}>{index + 1} {index === 0 ? 'hour' : 'hours'}</option>
+            ))}
+          </select>
+        )}
+        <button disabled={disabled} onClick={() => onReserve(node, { start, end: selectedEnd })}
+          className="rounded-lg bg-[#153c32] px-3 py-1.5 text-sm font-semibold text-white hover:bg-[#225849] disabled:opacity-50">
+          {reservingId === node.id ? 'Reserving…' : 'Rent this window'}
+        </button>
+      </div>
+    </div>
+  )
 }
 
 export default function BrowseNodes({ onReserve, reservingId }) {
@@ -221,21 +256,8 @@ export default function BrowseNodes({ onReserve, reservingId }) {
                 </div>
                 <div className="mt-1.5 grid gap-1.5">
                   {dailySlots(n.availability).map((w) => (
-                    <div key={`${w.start}-${w.end}`}
-                      className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-neutral-50 px-3 py-2 text-sm">
-                      <span className="text-neutral-600">
-                        {formatWindow(w.start)} → {formatWindow(w.end)}
-                        <span className="ml-1 text-neutral-400">
-                          ({durationLabel(w.start, w.end)})
-                        </span>
-                      </span>
-                      <button
-                        disabled={Boolean(reservingId)}
-                        onClick={() => reserveWindow(n, w)}
-                        className="rounded-lg bg-[#153c32] px-3 py-1.5 text-sm font-semibold text-white hover:bg-[#225849] disabled:opacity-50">
-                        {reservingId === n.id ? 'Reserving…' : 'Rent this window'}
-                      </button>
-                    </div>
+                    <BookingWindow key={`${w.start}-${w.end}`} slot={w} node={n}
+                      reservingId={reservingId} onReserve={reserveWindow} />
                   ))}
                 </div>
               </div>
