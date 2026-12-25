@@ -314,4 +314,17 @@ test('Bill shows provider credits and renter refunds in their respective histori
   expect(await refunds.findByText('₹82,244.30')).toBeInTheDocument()
   expect(refunds.getByText('Ledger credit')).toBeInTheDocument()
   expect(refunds.getByText('NODEVA test ledger')).toBeInTheDocument()
+
+  fireEvent.click(payments.getByRole('button', { name: 'Minimize provider payments' }))
+  expect(payments.getByRole('button', { name: 'Expand provider payments' })).toHaveAttribute('aria-expanded', 'false')
+  expect(payments.getByText('₹51.51')).not.toBeVisible()
+  expect(refunds.getByText('₹82,244.30')).toBeVisible()
+
+  fireEvent.click(refunds.getByRole('button', { name: 'Minimize renter refunds' }))
+  expect(refunds.getByText('₹82,244.30')).not.toBeVisible()
+  fireEvent.click(payments.getByRole('button', { name: 'Expand provider payments' }))
+  expect(payments.getByText('₹51.51')).toBeVisible()
+  expect(refunds.getByText('₹82,244.30')).not.toBeVisible()
+  fireEvent.click(refunds.getByRole('button', { name: 'Expand renter refunds' }))
+  expect(refunds.getByText('₹82,244.30')).toBeVisible()
 })
