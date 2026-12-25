@@ -743,7 +743,10 @@ export function createApp(pool, {
         return res.status(403).json({ error: 'call POST /providers/me first' });
       }
       const { public_key_hex, gpu_model, gpu_vram_mb,
-              cpu_cores, ram_mb, price_paise_hr, cuda_version } = req.body;
+              cpu_cores, ram_mb, price_paise_hr, cuda_version, reserved_ram_mb } = req.body;
+      if (reserved_ram_mb !== undefined && !validRamReserve(reserved_ram_mb)) {
+        return res.status(400).json({ error: 'invalid_ram_reserve' });
+      }
       const gpuModel = gpu_model || null;
       const gpuVramMb = gpuModel ? Number(gpu_vram_mb) : 0;
       if (typeof public_key_hex !== 'string' || !/^[0-9a-f]{64}$/i.test(public_key_hex)) {
@@ -792,20 +795,21 @@ export function createApp(pool, {
         await pool.query(
           `UPDATE compute_nodes
               SET gpu_model = $2, gpu_vram_mb = $3, cpu_cores = $4, ram_mb = $5,
-                  price_paise_hr = $6, cuda_version = $7, status = 'enrolling'
+                  price_paise_hr = $6, cuda_version = $7, status = 'enrolling',
+                  reserved_ram_mb = COALESCE($8, reserved_ram_mb)
             WHERE node_id = $1`,
           [conflict.node_id, gpuModel, gpuVramMb, cpu_cores, ram_mb,
-           price_paise_hr, cuda_version ?? null]);
+           price_paise_hr, cuda_version ?? null, reserved_ram_mb ?? null]);
         return res.status(200).json({ node_id: conflict.node_id, reactivated: true });
       }
 
       const { rows } = await pool.query(
         `INSERT INTO compute_nodes
            (provider_id, public_key, gpu_model, gpu_vram_mb, cpu_cores, ram_mb,
-            price_paise_hr, cuda_version)
-         VALUES ($1,$2,$3,$4,$5,$6,$7,$8) RETURNING node_id`,
+            price_paise_hr, cuda_version, reserved_ram_mb)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9) RETURNING node_id`,
         [providerRow.rows[0].provider_id, pub, gpuModel, gpuVramMb, cpu_cores, ram_mb,
-         price_paise_hr, cuda_version ?? null]);
+         price_paise_hr, cuda_version ?? null, reserved_ram_mb ?? null]);
       res.status(201).json({ node_id: rows[0].node_id });
     } catch (e) {
       // Still possible under a genuine race (two concurrent enrollment
@@ -844,7 +848,7 @@ export function createApp(pool, {
 
   app.patch('/nodes/:id/ram-reserve', auth, async (req, res, next) => {
     const reserve = req.body?.reserved_ram_mb;
-    if (!Number.isSafeInteger(reserve) || reserve < 1024) {
+    if (!validRamReserve(reserve)) {
       return res.status(400).json({ error: 'invalid_ram_reserve' });
     }
     let client;
@@ -860,7 +864,7 @@ export function createApp(pool, {
       if (!hub.isOnline(node.node_id) || !Number.isSafeInteger(hb?.ram_mb)) {
         return res.status(409).json({ error: 'host_ram_unavailable' });
       }
-      if (reserve >= hb.ram_mb || reserve > 2147483647) {
+      if (reserve >= hb.ram_mb) {
         return res.status(400).json({ error: 'invalid_ram_reserve' });
       }
       const bookings = await client.query(
@@ -2017,6 +2021,10 @@ export function createApp(pool, {
   // (payments/refunds.js's processRefundRetries) against the same gateway
   // instance the app itself uses -- not a second one reading env vars again.
   return { app, hub, paymentGateway: razorpay, releaseIdleReservation };
+}
+
+function validRamReserve(mb) {
+  return Number.isSafeInteger(mb) && mb >= 1024 && mb <= 2147483647;
 }
 
 // Compares a node's ENROLLED specs (worker/hardware.py's file header: self-

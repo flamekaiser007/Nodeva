@@ -133,7 +133,7 @@ async function signUp(label) {
 }
 
 /** Enrolls a node with the given specs and books+confirms an hour on it. */
-async function setUpConfirmedReservation({ cpuCores, ramMb, buyer = null, gpu = null, beforeBooking }) {
+async function setUpConfirmedReservation({ cpuCores, ramMb, reserveMb, buyer = null, gpu = null, beforeBooking }) {
   buyer ??= await signUp('buyer');
   const providerAuth = await signUp('provider');
   await fetch(`${base}/providers/me`, { method: 'POST', headers: authed(providerAuth.token) });
@@ -144,6 +144,7 @@ async function setUpConfirmedReservation({ cpuCores, ramMb, buyer = null, gpu = 
     body: JSON.stringify({
       public_key_hex: kp.raw.toString('hex'), gpu_model: 'RTX 4090',
       gpu_vram_mb: 24576, cpu_cores: cpuCores, ram_mb: ramMb, price_paise_hr: 4300,
+      reserved_ram_mb: reserveMb,
     }),
   }));
 
@@ -169,6 +170,14 @@ async function setUpConfirmedReservation({ cpuCores, ramMb, buyer = null, gpu = 
   await new Promise((resolve) => setTimeout(resolve, Math.max(0, startsAt - Date.now() + 1)));
   return { buyer, worker, providerAuth, reservation_id: reserveRes.reservation_id };
 }
+
+test('a reserve chosen at enrollment limits the first job', { skip }, async () => {
+  const { buyer, worker, reservation_id } = await setUpConfirmedReservation({
+    cpuCores: 4, ramMb: 8192, reserveMb: 3072,
+  });
+  assert.equal((await submitJob(buyer, reservation_id)).status, 202);
+  assert.equal(worker.jobSubmit.memory_mb, 5120);
+});
 
 test('only the provider can set a RAM reserve and the job respects the advertised limit', { skip }, async () => {
   const setReserve = (nodeId, user, mb) => fetch(`${base}/nodes/${nodeId}/ram-reserve`, {

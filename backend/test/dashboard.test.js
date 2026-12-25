@@ -61,10 +61,11 @@ class MinimalWorker {
     });
   }
   async connect(hubInstance) {
-    const challenge = this._await((m) => m.type === TYPE.CHALLENGE);
+    const challenge = this._await((m) => m.type === TYPE.CHALLENGE || m.type === TYPE.REJECT);
     hubInstance.handleConnection(this.sock);
     this.sock.receive({ type: TYPE.HELLO, node_id: this.nodeId });
     const c = await challenge;
+    if (c.type === TYPE.REJECT) return c;
     const sig = this.kp.sign(Buffer.from(c.nonce, 'utf8'));
     const welcomed = this._await((m) => m.type === TYPE.WELCOME);
     this.sock.receive({ type: TYPE.CHALLENGE_RESPONSE, signature_hex: sig.toString('hex') });
@@ -239,7 +240,7 @@ test('a node reporting specs matching its enrollment shows no hardware_mismatch'
     });
     worker.heartbeat({
       gpu: { model: 'RTX 4090', vram_total_mb: 24564, vram_free_mb: 20000 }, // within 10% tolerance
-      cpu_cores: 16, ram_mb: 32000, // within 10% tolerance of 32768
+      cpu_cores: 16, ram_mb: 33792, job_capacity: { cpu_cores: 16, ram_mb: 32768 },
       live_reservations: 0,
     });
     await tick();
@@ -256,7 +257,7 @@ test('a node reporting fewer CPU cores than enrolled is flagged, exactly (no tol
     const { node_id, worker } = await enrollAndConnect(token, {
       gpu_model: 'RTX 4090', gpu_vram_mb: 24576, cpu_cores: 32, ram_mb: 32768, price_paise_hr: 4300,
     });
-    worker.heartbeat({ gpu: null, cpu_cores: 8, ram_mb: 32768, live_reservations: 0 });
+    worker.heartbeat({ gpu: null, ram_mb: 33792, job_capacity: { cpu_cores: 8, ram_mb: 32768 }, live_reservations: 0 });
     await tick();
 
     const body = await (await fetch(`${base}/providers/me/dashboard`, { headers: authed(token) })).json();
@@ -273,7 +274,7 @@ test('a node reporting far less RAM than enrolled (beyond tolerance) is flagged'
     const { node_id, worker } = await enrollAndConnect(token, {
       gpu_model: 'RTX 4090', gpu_vram_mb: 24576, cpu_cores: 16, ram_mb: 65536, price_paise_hr: 4300,
     });
-    worker.heartbeat({ gpu: null, cpu_cores: 16, ram_mb: 16384, live_reservations: 0 }); // way under 65536
+    worker.heartbeat({ gpu: null, ram_mb: 16384, job_capacity: { cpu_cores: 16, ram_mb: 15360 }, live_reservations: 0 });
     await tick();
 
     const body = await (await fetch(`${base}/providers/me/dashboard`, { headers: authed(token) })).json();
@@ -371,9 +372,15 @@ test('retiring a node with a live reservation is refused, not silently orphaning
     gpu_model: 'RTX 4090', gpu_vram_mb: 24576, cpu_cores: 16, ram_mb: 32768, price_paise_hr: 4300,
   });
   worker.answerReservationRequests();
+  worker.heartbeat({ gpu: null, ram_mb: 33792, job_capacity: { cpu_cores: 16, ram_mb: 32768 } });
 
   const startsAt = Date.UTC(2033, 0, 1, 10, 0);
   const endsAt = startsAt + 3_600_000;
+  const availability = await fetch(`${base}/nodes/${node_id}/availability`, {
+    method: 'POST', headers: { ...authed(providerToken), 'content-type': 'application/json' },
+    body: JSON.stringify({ window_start: startsAt, window_end: endsAt }),
+  });
+  assert.equal(availability.status, 201);
   const reserveRes = await (await fetch(`${base}/reservations`, {
     method: 'POST', headers: { ...authed(buyer.token), 'content-type': 'application/json' },
     body: JSON.stringify({ node_id, starts_at: startsAt, ends_at: endsAt }),
@@ -416,7 +423,7 @@ test('re-enrolling with a key that is still an ACTIVE listing is refused, not si
   });
   assert.equal(second.status, 409);
   const secondBody = await second.json();
-  assert.match(secondBody.error, /already have an active listing/);
+  assert.match(secondBody.error, /already has a listing/);
   assert.doesNotMatch(secondBody.error, /constraint|pg-pool|duplicate key value/,
     'must not leak the raw Postgres error message to the client');
 });
@@ -470,6 +477,7 @@ test('re-enrolling a RETIRED node with the same key reactivates it with the new 
     method: 'POST', headers: { ...authed(token), 'content-type': 'application/json' },
     body: JSON.stringify({
       public_key_hex: publicKeyHex, gpu_model: 'RTX 4090 (Upgraded)',
+      reserved_ram_mb: 3072,
       gpu_vram_mb: 24576, cpu_cores: 16, ram_mb: 32768, price_paise_hr: 4300,
     }),
   });
@@ -482,6 +490,7 @@ test('re-enrolling a RETIRED node with the same key reactivates it with the new 
   const node = dash.nodes.find((n) => n.node_id === originalNodeId);
   assert.ok(node, 'must be back in "My Machines" -- no longer draining');
   assert.equal(node.gpu_model, 'RTX 4090 (Upgraded)', 'the fresh specs from re-enrollment must have taken effect');
+  assert.equal(node.reserved_ram_mb, 3072);
   assert.equal(node.status, 'enrolling', 'a reactivated node starts at "enrolling", same as a brand new one');
 });
 
@@ -516,7 +525,8 @@ test('a retired node stays retired even after its worker disconnects and reconne
   firstConnection.sock.close();
   await tick();
   const secondConnection = new MinimalWorker(node_id, kp);
-  await secondConnection.connect(hub);
+  const rejection = await secondConnection.connect(hub);
+  assert.equal(rejection?.type, TYPE.REJECT);
   await tick();
 
   const row = await pool.query('SELECT status FROM compute_nodes WHERE node_id=$1', [node_id]);

@@ -45,7 +45,7 @@ test('the enroll form starts empty, not pre-filled with plausible example values
   expect(screen.getByLabelText(/GPU model/)).toHaveValue('')
   expect(screen.getByLabelText(/VRAM/)).toHaveValue(null) // number input, empty
   expect(screen.getByLabelText('CPU cores')).toHaveValue(null)
-  expect(screen.getByLabelText('RAM (GB)')).toHaveValue(null)
+  expect(screen.getByLabelText('RAM per job (GB)')).toHaveValue(null)
   expect(screen.getByLabelText('Price (₹/hr)')).toHaveValue(null)
 })
 
@@ -75,7 +75,7 @@ test('a fully filled-in form submits the exact typed values, correctly converted
   fireEvent.change(screen.getByLabelText(/GPU model/), { target: { value: 'RTX 3080' } })
   fireEvent.change(screen.getByLabelText(/VRAM/), { target: { value: '10' } })
   fireEvent.change(screen.getByLabelText('CPU cores'), { target: { value: '8' } })
-  fireEvent.change(screen.getByLabelText('RAM (GB)'), { target: { value: '16' } })
+  fireEvent.change(screen.getByLabelText('RAM per job (GB)'), { target: { value: '16' } })
   fireEvent.change(screen.getByLabelText('Price (₹/hr)'), { target: { value: '25.5' } })
   fireEvent.click(screen.getByRole('button', { name: /enroll this machine/i }))
 
@@ -109,7 +109,7 @@ test('enrolling a node also sets its availability window with the SAME node_id e
   fireEvent.change(screen.getByLabelText(/GPU model/), { target: { value: 'RTX 3080' } })
   fireEvent.change(screen.getByLabelText(/VRAM/), { target: { value: '10' } })
   fireEvent.change(screen.getByLabelText('CPU cores'), { target: { value: '8' } })
-  fireEvent.change(screen.getByLabelText('RAM (GB)'), { target: { value: '16' } })
+  fireEvent.change(screen.getByLabelText('RAM per job (GB)'), { target: { value: '16' } })
   fireEvent.change(screen.getByLabelText('Price (₹/hr)'), { target: { value: '25' } })
   fireEvent.click(screen.getByRole('button', { name: /enroll this machine/i }))
 
@@ -144,7 +144,7 @@ test('enrollment succeeds even if setting availability afterward fails -- the no
   fireEvent.change(screen.getByLabelText(/GPU model/), { target: { value: 'RTX 3080' } })
   fireEvent.change(screen.getByLabelText(/VRAM/), { target: { value: '10' } })
   fireEvent.change(screen.getByLabelText('CPU cores'), { target: { value: '8' } })
-  fireEvent.change(screen.getByLabelText('RAM (GB)'), { target: { value: '16' } })
+  fireEvent.change(screen.getByLabelText('RAM per job (GB)'), { target: { value: '16' } })
   fireEvent.change(screen.getByLabelText('Price (₹/hr)'), { target: { value: '25' } })
   fireEvent.click(screen.getByRole('button', { name: /enroll this machine/i }))
 
@@ -182,7 +182,7 @@ test('pasting the JSON blob from the CLI snippet auto-fills the detected fields'
   expect(screen.getByLabelText(/GPU model/)).toHaveValue('NVIDIA GeForce RTX 4090')
   expect(screen.getByLabelText(/VRAM/)).toHaveValue(24)
   expect(screen.getByLabelText('CPU cores')).toHaveValue(16)
-  expect(screen.getByLabelText('RAM (GB)')).toHaveValue(32)
+  expect(screen.getByLabelText('RAM per job (GB)')).toHaveValue(32)
   expect(screen.getByText(/detected from your machine/i)).toBeInTheDocument()
 })
 
@@ -202,7 +202,10 @@ test('pasting a JSON blob for a CPU-only node (null GPU fields) clears and disab
   expect(screen.getByLabelText(/GPU model/)).toHaveValue('') // still empty -- nothing to auto-fill, not a fabricated value
   expect(screen.getByLabelText(/VRAM/)).toHaveValue(null)
   expect(screen.getByLabelText('CPU cores')).toHaveValue(8)
-  expect(screen.getByLabelText('RAM (GB)')).toHaveValue(16)
+  expect(screen.getByLabelText('RAM per job (GB)')).toHaveValue(16)
+  fireEvent.change(screen.getByLabelText('Total RAM (GB)'), { target: { value: '17' } })
+  fireEvent.change(screen.getByLabelText('RAM to keep (GB)'), { target: { value: '3' } })
+  expect(screen.getByText(/Renters can use up to 14 GB/)).toBeVisible()
 })
 
 test('pasting a bare hex string (not JSON) still works exactly as before', async () => {
@@ -306,7 +309,7 @@ test('the VRAM/CPU/RAM/price fields reject 0 client-side (min=1), so a CPU-only 
 
   expect(screen.getByLabelText(/VRAM/)).toHaveAttribute('min', String(1 / 1024))
   expect(screen.getByLabelText('CPU cores')).toHaveAttribute('min', '1')
-  expect(screen.getByLabelText('RAM (GB)')).toHaveAttribute('min', String(1 / 1024))
+  expect(screen.getByLabelText('RAM per job (GB)')).toHaveAttribute('min', String(1 / 1024))
   expect(screen.getByLabelText('Price (₹/hr)')).toHaveAttribute('min', '1')
 })
 
@@ -337,13 +340,33 @@ test('an offline node shows its node_id and the exact run command', async () => 
   expect(screen.getByText(/--price-paise-hr 4300/)).toBeInTheDocument()
 })
 
+test('providers choose their RAM reserve before enrollment and see the Docker ceiling', async () => {
+  api.providerDashboard.mockResolvedValue(dashboardWithNoNodes())
+  api.enrollNode.mockResolvedValue({ node_id: 'new-node' })
+  render(<ProviderDashboard />)
+  fireEvent.click(await screen.findByRole('button', { name: /enroll a node/i }))
+  const identity = { public_key_hex: 'a'.repeat(64), cpu_cores: 8, ram_gb: 7, total_ram_mb: 8192 }
+  fireEvent.change(screen.getByLabelText('Public identity'), { target: { value: JSON.stringify(identity) } })
+  const slider = screen.getByRole('slider', { name: 'Adjust RAM to keep' })
+  fireEvent.change(slider, { target: { value: '3' } })
+  expect(screen.getByLabelText('RAM to keep (GB)')).toHaveValue(3)
+  expect(screen.getByText(/Renters can use up to 5 GB/)).toBeVisible()
+  fireEvent.change(screen.getByLabelText('RAM per job (GB)'), { target: { value: '4' } })
+  expect(screen.getByText(/Renters can use up to 4 GB/)).toBeVisible()
+  fireEvent.change(screen.getByLabelText('Price (₹/hr)'), { target: { value: '45' } })
+  fireEvent.click(screen.getByRole('button', { name: /enroll this machine/i }))
+  await waitFor(() => expect(api.enrollNode).toHaveBeenCalledWith(expect.objectContaining({
+    ram_mb: 4096, reserved_ram_mb: 3072,
+  })))
+})
+
 test('providers can preview and save RAM to keep for themselves', async () => {
   const machine = { ram_mb: 8192, heartbeat: { ram_mb: 8192, job_capacity: { ram_mb: 7168 } } }
   api.providerDashboard.mockResolvedValue(dashboardWithOneNode(machine))
   api.setRamReserve.mockResolvedValue({ reserved_ram_mb: 3072 })
   render(<ProviderDashboard />)
-  fireEvent.click(await screen.findByText(/RAM to keep for yourself/))
-  const input = screen.getByLabelText('RAM to keep (GB)')
+  const input = await screen.findByLabelText('RAM to keep (GB)')
+  expect(input).toBeVisible()
   fireEvent.change(input, { target: { value: '8' } })
   expect(screen.getByRole('button', { name: 'Save RAM' })).toBeDisabled()
   fireEvent.change(input, { target: { value: '3' } })

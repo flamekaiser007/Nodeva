@@ -7,7 +7,7 @@ import { nextLocalDayStart, toDatetimeLocalValue } from '../lib/datetime'
 const rupees = new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR' })
 
 // Keep manual installs on the worker revision tested with the deployed backend.
-const workerPackage = 'nodeva-worker @ git+https://github.com/flamekaiser007/Nodeva.git@43a3f45fedf09bee4d3748e251244375ae0c76b8#subdirectory=worker'
+const workerPackage = 'nodeva-worker @ git+https://github.com/flamekaiser007/Nodeva.git@f26d999adaf3fefbf11fdfb9da84733db1f8be99#subdirectory=worker'
 
 const macDockerInstallers = [
   { label: 'Apple silicon (.dmg)', url: 'https://desktop.docker.com/mac/main/arm64/Docker.dmg' },
@@ -481,6 +481,32 @@ function NodeCard({ node, onRefresh, onSchedule }) {
   )
 }
 
+function RamAllocation({ total, capacity, value, onChange, disabled, children }) {
+  const reserve = Math.round(Number(value) * 1024)
+  const valid = reserve >= 1024 && reserve < total
+  const limit = Math.min(capacity, total - reserve)
+  return (
+    <div className="space-y-3 text-sm text-[#153c32]">
+      <div className="flex flex-wrap items-end gap-3">
+        <label className="grid gap-1 font-medium">RAM to keep (GB)
+          <input type="number" min="1" max={(total - 1) / 1024} step="any" required value={value}
+            disabled={disabled} onChange={(event) => onChange(event.target.value)}
+            className="w-28 rounded-md border border-[#baccbf] px-3 py-2 disabled:opacity-60" />
+        </label>
+        <input type="range" aria-label="Adjust RAM to keep" min="1" max={(total - 1) / 1024}
+          step="0.5" value={value} disabled={disabled} onChange={(event) => onChange(event.target.value)}
+          className="h-10 min-w-24 flex-1 accent-[#176247] disabled:opacity-60" />
+        {children}
+      </div>
+      <p aria-live="polite">Total RAM {formatMemory(total)} · {valid && capacity > 0
+        ? `Renters can use up to ${formatMemory(limit)}`
+        : valid ? 'Set the per-job RAM limit to see the renter’s allowance.'
+          : 'Choose at least 1 GB and less than the total RAM.'}</p>
+      <p className="text-xs text-neutral-600">Keep at least 1 GB for your apps and operating system. Docker and your listing can further limit renter jobs.</p>
+    </div>
+  )
+}
+
 function RamReserve({ node, onSaved }) {
   const [draft, setDraft] = useState(null)
   const [saving, setSaving] = useState(false)
@@ -491,7 +517,7 @@ function RamReserve({ node, onSaved }) {
   const reserve = Math.round(Number(value) * 1024)
   const available = node.online && total > 1024
   const valid = reserve >= 1024 && reserve < total
-  const limit = Math.min(node.ram_mb, node.heartbeat?.job_capacity?.ram_mb ?? 0, total - reserve)
+  const capacity = Math.min(node.ram_mb, node.heartbeat?.job_capacity?.ram_mb ?? 0)
   const booked = node.bookings?.some((booking) => booking.status === 'running' ||
     (booking.status !== 'completed' && booking.end > Date.now()))
 
@@ -515,32 +541,20 @@ function RamReserve({ node, onSaved }) {
   }
 
   return (
-    <details className="provider-disclosure mt-4 border-t border-[#ccdfd1] text-sm">
-      <summary className="py-3 font-medium text-[#142b24]">RAM to keep for yourself · {formatMemory(saved)}</summary>
-      <form onSubmit={save} className="mb-3 space-y-3 rounded-lg bg-white p-3">
-        <p className="text-xs text-neutral-600">Keep at least 1 GB for your apps and operating system. Docker and your listing can further limit renter jobs.</p>
-        {available ? (
-          <>
-            <div className="flex flex-wrap items-end gap-3">
-              <label className="grid gap-1 font-medium">RAM to keep (GB)
-                <input type="number" min="1" step="any" required value={value} disabled={saving || booked}
-                  onChange={(event) => { setDraft(event.target.value); setMessage(null) }}
-                  className="w-28 rounded-md border border-[#baccbf] px-3 py-2 disabled:opacity-60" />
-              </label>
-              <button type="submit" disabled={!valid || reserve === saved || saving || booked}
-                className="rounded-lg bg-[#153c32] px-3 py-2 font-semibold text-white disabled:opacity-50">
-                {saving ? 'Saving…' : 'Save RAM'}
-              </button>
-            </div>
-            <p className="text-sm text-[#153c32]">Total RAM {formatMemory(total)} · {valid
-              ? `Renters can use up to ${formatMemory(limit)}`
-              : 'Choose at least 1 GB and less than the total RAM.'}</p>
-            {booked && <p className="text-xs text-neutral-600">You can change RAM after current and upcoming bookings finish.</p>}
-          </>
-        ) : <p>Connect a worker that reports your machine’s total RAM to change this setting.</p>}
-        {message && <p role="status">{message}</p>}
-      </form>
-    </details>
+    <form onSubmit={save} className="my-4 space-y-3 rounded-lg bg-white p-3 text-sm">
+      <h4 className="font-medium text-[#142b24]">RAM to keep for yourself · {formatMemory(saved)}</h4>
+      {available ? (
+        <RamAllocation total={total} capacity={capacity} value={value} disabled={saving || booked}
+          onChange={(next) => { setDraft(next); setMessage(null) }}>
+          <button type="submit" disabled={!valid || reserve === saved || saving || booked}
+            className="rounded-lg bg-[#153c32] px-3 py-2 font-semibold text-white disabled:opacity-50">
+            {saving ? 'Saving…' : 'Save RAM'}
+          </button>
+        </RamAllocation>
+      ) : <p>Connect a worker that reports your machine’s total RAM to change this setting.</p>}
+      {booked && <p className="text-xs text-neutral-600">You can change RAM after current and upcoming bookings finish.</p>}
+      {message && <p role="status">{message}</p>}
+    </form>
   )
 }
 
@@ -784,6 +798,11 @@ function EnrollNodeForm({ formRef, onEnrolled }) {
   const [vram, setVram] = useState('')
   const [cores, setCores] = useState('')
   const [ram, setRam] = useState('')
+  const [totalRam, setTotalRam] = useState('')
+  const [detectedTotal, setDetectedTotal] = useState(false)
+  const [keepRam, setKeepRam] = useState('1')
+  const totalMb = Math.round(Number(totalRam) * 1024)
+  const reserveMb = Math.round(Number(keepRam) * 1024)
   const [price, setPrice] = useState('')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState(null)
@@ -810,6 +829,9 @@ function EnrollNodeForm({ formRef, onEnrolled }) {
     setPubKey(raw)
     setDetected(null)
     setNoGpuDetected(false)
+    setTotalRam('')
+    setDetectedTotal(false)
+    setKeepRam('1')
     let parsed
     try {
       parsed = JSON.parse(raw)
@@ -824,6 +846,10 @@ function EnrollNodeForm({ formRef, onEnrolled }) {
     if (parsed.gpu_model && parsed.gpu_vram_gb != null) { setVram(String(parsed.gpu_vram_gb)); filled.push('VRAM') }
     if (parsed.cpu_cores != null) { setCores(String(parsed.cpu_cores)); filled.push('CPU cores') }
     if (parsed.ram_gb != null) { setRam(String(parsed.ram_gb)); filled.push('RAM') }
+    if (Number.isSafeInteger(parsed.total_ram_mb) && parsed.total_ram_mb > 0) {
+      setTotalRam(String(parsed.total_ram_mb / 1024))
+      setDetectedTotal(true)
+    }
     setDetected(filled)
     // hardware.py's own honest-unknown posture: gpu_model: null means the
     // worker genuinely found no supported Docker GPU runtime on this machine
@@ -843,6 +869,7 @@ function EnrollNodeForm({ formRef, onEnrolled }) {
         gpu_vram_mb: gpuModel.trim() ? Math.round(Number(vram) * 1024) : 0,
         cpu_cores: Number(cores),
         ram_mb: Math.round(Number(ram) * 1024),
+        ...(totalMb > 1024 && { reserved_ram_mb: reserveMb }),
         price_paise_hr: Math.round(Number(price) * 100),
       })
       nodeId = result.node_id
@@ -920,8 +947,21 @@ function EnrollNodeForm({ formRef, onEnrolled }) {
           <LabeledInput label="GPU model (optional)" disabled={noGpuDetected} value={gpuModel} onChange={setGpuModel} placeholder="leave blank for CPU-only" />
           <LabeledInput label="VRAM (GB, optional)" disabled={noGpuDetected} type="number" step="any" min={1 / 1024} value={vram} onChange={setVram} placeholder="e.g. 24" />
           <LabeledInput label="CPU cores" type="number" min="1" value={cores} onChange={setCores} placeholder="e.g. 16" required />
-          <LabeledInput label="RAM (GB)" type="number" min={1 / 1024} step="any" value={ram} onChange={setRam} placeholder="e.g. 32" required />
+          <LabeledInput label="RAM per job (GB)" type="number" min={1 / 1024} step="any" value={ram} onChange={setRam} placeholder="e.g. 32" required />
         </div>
+      </fieldset>
+      <fieldset className="grid min-w-0 gap-3 rounded-xl bg-[#f2f7f3] p-4" aria-label="RAM allocation">
+        <h3 className="font-semibold text-[#153c32]">RAM to keep for yourself</h3>
+        {!detectedTotal && (
+          <LabeledInput label="Total RAM (GB)" type="number" min={1 + 1 / 1024} step="any"
+            value={totalRam} onChange={setTotalRam} placeholder="e.g. 8" />
+        )}
+        {totalMb > 1024 ? (
+          <RamAllocation total={totalMb} capacity={Math.round(Number(ram) * 1024)}
+            value={keepRam} onChange={setKeepRam} disabled={busy} />
+        ) : (
+          <p className="text-sm text-neutral-600">Enter your machine’s total RAM to choose how much to keep. You can also set this later in My Machines.</p>
+        )}
       </fieldset>
       <fieldset className="grid min-w-0 gap-3 border-t border-[#e4ebe6] pt-4" aria-label="Pricing and availability">
         <h3 className="font-semibold text-[#153c32]">Pricing and availability</h3>
@@ -1025,7 +1065,7 @@ function MacSetup() {
         </li>
         <li className="space-y-2">
           <h3 className="font-semibold text-[#153c32]">Enroll the Mac and start sharing</h3>
-          <p>Paste the output into <strong>Public identity</strong> below, set your price and availability, then select <strong>Enroll this machine</strong>. In <strong>My Machines</strong>, copy the <strong>Manual worker command</strong> from the new machine’s card and run it in the same Terminal. Keep Docker Desktop and the worker running while you share.</p>
+          <p>Paste the output into <strong>Public identity</strong> below, choose how much RAM to keep, set your price and availability, then select <strong>Enroll this machine</strong>. In <strong>My Machines</strong>, copy the <strong>Manual worker command</strong> from the new machine’s card and run it in the same Terminal. Keep Docker Desktop and the worker running while you share.</p>
         </li>
       </ol>
     </section>
@@ -1082,7 +1122,7 @@ function TerminalSetup({ setup }) {
         </li>
         <li className="space-y-2">
           <h3 className="font-semibold">Enroll the machine and start sharing</h3>
-          <p>Paste the output into <strong>Public identity</strong> below, set your price and availability, then select <strong>Enroll this machine</strong>. In <strong>My Machines</strong>, copy the <strong>Manual worker command</strong> from the new machine’s card using the {windows ? 'Windows' : 'macOS / Linux'} option. Run it in the same {shell} window.</p>
+          <p>Paste the output into <strong>Public identity</strong> below, choose how much RAM to keep, set your price and availability, then select <strong>Enroll this machine</strong>. In <strong>My Machines</strong>, copy the <strong>Manual worker command</strong> from the new machine’s card using the {windows ? 'Windows' : 'macOS / Linux'} option. Run it in the same {shell} window.</p>
           {!windows && <p>In a new Terminal, run <code>source "$HOME/.nodeva-venv/bin/activate"</code> before starting the worker.</p>}
           <p>When the machine connects, open a second {shell} window and download the image used by the container test. Then select <strong>Worker diagnostics → Run container test</strong>.</p>
           <CommandSnippet command="docker pull alpine:3.20" copyLabel={`Copy ${platform} container test image command`} />
