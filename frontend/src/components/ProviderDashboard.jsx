@@ -1068,8 +1068,9 @@ function MacSetup() {
           <DockerInstallerLinks installers={macDockerInstallers} />
         </li>
         <li className="space-y-2">
-          <h3 className="font-semibold text-[#153c32]">Open Docker and check it’s ready</h3>
-          <p>Open Docker Desktop from Applications and finish its first-launch setup. Run this in Terminal. Continue when you see <strong>Server Version</strong> without an error.</p>
+          <h3 className="font-semibold text-[#153c32]">Start Docker Desktop</h3>
+          <p>Open <strong>Finder → Applications</strong> and double-click <strong>Docker</strong>. Complete any setup prompts and wait until Docker Desktop shows that the engine is running. Keep Docker Desktop running while you share your Mac.</p>
+          <p>Open <strong>Terminal</strong> and run the command below. Continue when you see <strong>Server Version</strong> without an error. If Docker is still starting, wait a moment and run the command again.</p>
           <CommandSnippet command="docker info" copyLabel="Copy Docker check command" />
         </li>
         <li className="space-y-2">
