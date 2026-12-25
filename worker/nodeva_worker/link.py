@@ -9,6 +9,7 @@ heartbeats, which would make an online node look dead.
 import asyncio
 import json
 import logging
+import subprocess
 import threading
 import time
 
@@ -72,7 +73,15 @@ class WorkerLink:
         self._readiness_result = None
 
     def stop(self):
+        if self._stop.is_set():
+            return
         self._stop.set()
+        with self._jobs_lock:
+            for job_id, state in self._jobs.items():
+                if not state["cancel_event"].is_set():
+                    state["provider_stopped"] = True
+                    state["cancel_event"].set()
+                    self.store.record_provider_stop(job_id)
 
     async def run_forever(self):
         if self._peer_server is not None:
@@ -97,10 +106,21 @@ class WorkerLink:
                 delay = RECONNECT_BACKOFF_S[min(attempt, len(RECONNECT_BACKOFF_S) - 1)]
                 attempt += 1
                 log.info("reconnecting in %ss", delay)
-                await asyncio.sleep(delay)
+                try:
+                    await asyncio.wait_for(self._stop.wait(), timeout=delay)
+                except TimeoutError:
+                    pass
         finally:
+            if self._stop.is_set():
+                await self._finish_stopping()
             if self._peer_server is not None:
                 await self._peer_server.stop()
+
+    async def _finish_stopping(self):
+        with self._jobs_lock:
+            tasks = [job["task"] for job in self._jobs.values()]
+        if tasks:
+            await asyncio.gather(*tasks, return_exceptions=True)
 
     async def _session(self, ws):
         await self._authenticate(ws)
@@ -113,13 +133,27 @@ class WorkerLink:
                     await self._message_loop(ws)
                 finally:
                     heartbeat.cancel()
-                    stop.cancel()
+                    if not self._stop.is_set():
+                        stop.cancel()
         finally:
             self._socket = None
 
     async def _stop_waiter(self, ws):
         await self._stop.wait()
+        await self._finish_stopping()
+        try:
+            await self._report_provider_stops(ws)
+            async with asyncio.timeout(5):
+                while self.store.pending_provider_stops():
+                    await asyncio.sleep(0.1)
+        except (websockets.ConnectionClosed, TimeoutError):
+            log.warning("Provider stops will be retried on reconnect")
         await ws.close()
+
+    async def _report_provider_stops(self, ws):
+        for job_id in self.store.pending_provider_stops():
+            await ws.send(json.dumps({"type": "JOB_RESULT", "job_id": job_id,
+                                      "status": "provider_stopped", "duration_seconds": 0}))
 
     async def _authenticate(self, ws):
         await ws.send(json.dumps({"type": "HELLO", "node_id": self.node_id}))
@@ -191,6 +225,7 @@ class WorkerLink:
             "cpu_cores": host_cpus,
             "ram_mb": host_mb,
             "live_reservations": self.store.live_count(),
+            "active_job_ids": [*self._jobs, *self._unsent_results],
         }
 
     async def _heartbeat_loop(self, ws):
@@ -208,6 +243,7 @@ class WorkerLink:
             try:
                 daemon = await asyncio.to_thread(docker_capacity)
                 reachable = all(daemon) or await asyncio.to_thread(docker_daemon_available)
+                await self._report_provider_stops(ws)
                 await ws.send(json.dumps(self._build_heartbeat(daemon, reachable)))
                 for job_id in list(self._unsent_results):
                     await self._send_job_result(ws, job_id)
@@ -218,6 +254,9 @@ class WorkerLink:
     async def _message_loop(self, ws):
         async for raw in ws:
             msg = json.loads(raw)
+            if msg["type"] == "PROVIDER_STOP_ACK":
+                self.store.acknowledge_provider_stop(msg["job_id"])
+                continue
             handler = {
                 "RESERVE_REQUEST": self._on_reserve_request,
                 "RESERVE_COMMIT": self._on_reserve_commit,
@@ -394,15 +433,14 @@ class WorkerLink:
             msg["_gpu_model"] = detected_gpus[0].model
             msg["_gpu_runtime"] = detected_gpus[0].runtime
 
+        if self._stop.is_set():
+            await ws.send(json.dumps({"type": "JOB_REJECTED", "job_id": job_id, "reason": "worker_stopping"}))
+            return
         with self._jobs_lock:
-            self._jobs[job_id] = {"cancel_event": threading.Event(), "container_id": None}
+            self._jobs[job_id] = {"cancel_event": threading.Event(), "container_id": None,
+                                  "task": asyncio.create_task(self._run_and_report(ws, job_id, msg, limits))}
         await ws.send(json.dumps({"type": "JOB_ACCEPTED", "job_id": job_id}))
         log.info("accepted job %s for reservation %s", job_id, rid)
-
-        # Run in a worker thread: run_job() blocks on real wall-clock time
-        # waiting for the container, potentially for hours, and must not
-        # stall the heartbeat loop on this same event loop.
-        asyncio.create_task(self._run_and_report(ws, job_id, msg, limits))
 
     async def _on_job_cancel(self, ws, msg):
         job_id = msg["job_id"]
@@ -509,7 +547,7 @@ class WorkerLink:
                 "stdout": result.stdout, "stderr": result.stderr,
                 "duration_seconds": result.duration_seconds,
             }
-        except DockerUnavailable as e:
+        except (DockerUnavailable, OSError, subprocess.SubprocessError) as e:
             payload = {
                 "type": "JOB_RESULT", "job_id": job_id,
                 "status": "error", "exit_code": None,
@@ -522,11 +560,15 @@ class WorkerLink:
         if gpu_attached:
             payload.update(gpu_attached=True, gpu_model=msg.get("_gpu_model"),
                            gpu_peak_memory_mib=peak)
+        with self._jobs_lock:
+            stopped = self._jobs.pop(job_id, {}).get("provider_stopped")
+        if stopped:
+            # The booking remains valid until retirement. A reconnected
+            # worker can run a replacement job in the original slot.
+            return
         self._unsent_results[job_id] = payload
         if payload["status"] != "succeeded":
             self.store.release(msg["reservation_id"])
-        with self._jobs_lock:
-            self._jobs.pop(job_id, None)
         try:
             await self._send_job_result(self._socket or ws, job_id)
         except websockets.ConnectionClosed:

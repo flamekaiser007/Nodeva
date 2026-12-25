@@ -250,7 +250,7 @@ export default function VerifiedPairReservation({ pair, onSettled }) {
       {job && (
         <div className="mt-4 rounded border border-neutral-200 bg-neutral-50 p-3 text-sm">
           <div className="mb-1 font-medium text-neutral-700">
-            Job {job.job_id?.slice(0, 8)} — {job.status}
+            Job {job.job_id?.slice(0, 8)} — {job.provider_stopped ? 'Interrupted' : job.status}
           </div>
           <div className="my-2 grid gap-3 sm:grid-cols-2">
             <div><h4 className="font-medium">Node A</h4><JobGpuDetails job={primaryJob} reservedGpu={a.reserved_gpu_model ?? a.node_model} /></div>

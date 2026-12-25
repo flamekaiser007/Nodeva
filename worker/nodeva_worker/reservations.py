@@ -39,6 +39,9 @@ CREATE TABLE IF NOT EXISTS local_reservations (
     CHECK (ends_at > starts_at)
 );
 CREATE INDEX IF NOT EXISTS idx_slot ON local_reservations (status, starts_at, ends_at);
+CREATE TABLE IF NOT EXISTS pending_provider_stops (
+    job_id TEXT PRIMARY KEY
+);
 """
 
 
@@ -180,6 +183,15 @@ class ReservationStore:
         except Exception:
             cur.execute("ROLLBACK")
             raise
+
+    def record_provider_stop(self, job_id: str) -> None:
+        self._db.execute("INSERT OR IGNORE INTO pending_provider_stops VALUES (?)", (job_id,))
+
+    def pending_provider_stops(self) -> list[str]:
+        return [row[0] for row in self._db.execute("SELECT job_id FROM pending_provider_stops")]
+
+    def acknowledge_provider_stop(self, job_id: str) -> None:
+        self._db.execute("DELETE FROM pending_provider_stops WHERE job_id=?", (job_id,))
 
     def release(self, reservation_id: str) -> None:
         self._db.execute(

@@ -43,6 +43,7 @@ export const TYPE = {
   // backend -> worker
   CHALLENGE: 'CHALLENGE',               // { nonce }
   WELCOME: 'WELCOME',                   // { node_id }
+  PROVIDER_STOP_ACK: 'PROVIDER_STOP_ACK', // { job_id } -- provider stop recorded durably
   REJECT: 'REJECT',                     // { reason }
   RESERVE_REQUEST: 'RESERVE_REQUEST',   // { reservation_id, starts_at, ends_at, price_paise_hr }
   RESERVE_COMMIT: 'RESERVE_COMMIT',     // { reservation_id }

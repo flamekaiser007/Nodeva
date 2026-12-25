@@ -11,7 +11,7 @@ import { logger } from './observability/logger.js';
 import { refreshBacklogGauges } from './observability/backlog.js';
 
 const pool = createPool();
-const { app, hub, paymentGateway, releaseIdleReservation } = createApp(pool);
+const { app, hub, paymentGateway, releaseIdleReservation, reconcileInterruptedJobs } = createApp(pool);
 const { TLS_CERT_FILE, TLS_KEY_FILE } = process.env;
 if (Boolean(TLS_CERT_FILE) !== Boolean(TLS_KEY_FILE)) {
   throw new Error('Set both TLS_CERT_FILE and TLS_KEY_FILE to enable HTTPS');
@@ -28,6 +28,19 @@ attachWebSocketServer(server, hub);
 // drop). A clean close is handled immediately by the hub; this catches the
 // unclean case.
 setInterval(() => hub.sweepStale(), 15_000);
+
+let checkingDisconnects = false;
+setInterval(async () => {
+  if (checkingDisconnects) return;
+  checkingDisconnects = true;
+  try {
+    await reconcileInterruptedJobs();
+  } catch (error) {
+    logger.error('interrupted job reconciliation failed', { error });
+  } finally {
+    checkingDisconnects = false;
+  }
+}, 15_000);
 
 // Backstop for abandoned reservations -- server.js also runs this
 // opportunistically, scoped to one node, right before a booking attempt that

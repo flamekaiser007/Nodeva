@@ -104,7 +104,9 @@ def main(argv=None):
         try:
             loop.add_signal_handler(sig, link.stop)
         except NotImplementedError:
-            pass  # Windows has no add_signal_handler; Ctrl+C still raises KeyboardInterrupt below
+            # Windows needs a synchronous signal handler to schedule the same
+            # graceful stop on the event loop before it closes.
+            signal.signal(sig, lambda *_: loop.call_soon_threadsafe(link.stop))
 
     try:
         loop.run_until_complete(link.run_forever())

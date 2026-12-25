@@ -390,12 +390,7 @@ function NodeCard({ node, onRefresh, onSchedule }) {
   const [error, setError] = useState(null)
 
   async function handleRemove() {
-    // A node with a live reservation is refused server-side (409) rather
-    // than silently orphaning a paying user's in-progress booking -- see
-    // api/server.js's POST /nodes/:id/retire. window.confirm here is a
-    // deliberately cheap guard against a stray click; the real safety
-    // check is the backend's, not this one.
-    if (!window.confirm(`Remove ${node.gpu_model || 'CPU-only node'}? This machine will stop appearing to renters.`)) return
+    if (!window.confirm(`Retire ${node.gpu_model || 'CPU-only node'}? This ends active jobs, cancels upcoming bookings and refunds affected renters in full.`)) return
     setBusy(true); setError(null)
     try {
       await api.retireNode(node.node_id)
@@ -459,7 +454,7 @@ function NodeCard({ node, onRefresh, onSchedule }) {
           <p className="break-all">Node ID <code>{node.node_id}</code></p>
           <p>Hourly price for the app <strong>{node.price_paise_hr} paise/hour</strong></p>
           <p className="break-all">Enrolled public key <code>{node.public_key_hex}</code></p>
-          <p>After active jobs finish, choose <strong>Stop sharing</strong> in NODEVA Provider. Closing the app window leaves the worker running.</p>
+          <p>Keep the worker running during bookings. If it disconnects, reconnect within 15 minutes to avoid retirement and full refunds.</p>
           <p>For a manual worker, use the same <code>--identity-path</code> you used to enroll. Press Ctrl+C in its terminal to go offline.</p>
         </div>
       </details>
@@ -585,6 +580,10 @@ function RamReserve({ node, onSaved }) {
 function machineStatus(node) {
   const neutral = 'bg-neutral-200 text-neutral-800'
   const warning = 'bg-amber-100 text-amber-900'
+  if (!node.online && node.retirement_deadline) {
+    const deadline = new Date(node.retirement_deadline).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })
+    return { label: 'Reconnect required', tone: warning, action: `Reconnect by ${deadline} or NODEVA will retire this listing and refund affected renters in full.` }
+  }
   if (!node.online) return { label: 'Worker offline', tone: neutral }
   if (node.heartbeat?.docker_reachable === false) {
     return { label: 'Docker unreachable', tone: warning, action: 'In NODEVA Provider, check the runtime setup. For a manual worker, check that Docker is running.' }

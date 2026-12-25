@@ -13,7 +13,7 @@ const STEP_LABEL = {
   completed: 'Completed',
   cancelled: 'Cancelled',
   failed_user: 'Failed (your workload)',
-  failed_provider: 'Failed (provider) — refunded',
+  failed_provider: 'Provider failure — full refund due',
 }
 
 // Mirrors reservations/machine.js's lifecycle on the client, one reservation
@@ -190,7 +190,7 @@ export default function ActiveReservation({ reservation, onSettled }) {
       {job && (
         <div className="mt-4 rounded border border-neutral-200 bg-neutral-50 p-3 text-sm">
           <div className="mb-1 font-medium text-neutral-700">
-            Job {job.job_id?.slice(0, 8)} — {job.status}
+            Job {job.job_id?.slice(0, 8)} — {job.listing_retired_at ? 'Listing retired. Check My Reservations for your refund.' : job.provider_stopped ? 'Interrupted. Check My Reservations for updates.' : job.status}
           </div>
           <JobGpuDetails job={job} reservedGpu={job.reserved_gpu_model ?? reservation.reserved_gpu_model ?? (reservation.gpu_available ? reservation.node_model : null)} />
           {job.stderr && !['queued', 'starting', 'running'].includes(job.status) && (

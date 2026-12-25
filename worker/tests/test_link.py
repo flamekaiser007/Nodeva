@@ -348,6 +348,47 @@ def test_a_rejection_without_a_reason_still_produces_a_usable_message(link):
         run(link._authenticate(NoReasonWs()))
 
 
+def test_provider_stop_cancels_job_and_replays_until_acknowledged(link, monkeypatch):
+    import nodeva_worker.link as module
+    monkeypatch.setattr(module, "docker_capacity", lambda: (4, 4096))
+    monkeypatch.setattr(module, "detect_ram_mb", lambda: 8192)
+    monkeypatch.setattr(module, "detect_cpu_cores", lambda: 4)
+    now = int(time.time() * 1000)
+    link.store.try_lock("r1", now - 100, now + HOUR, 4300)
+    link.store.commit("r1")
+
+    def execute(spec, on_start, cancel):
+        assert cancel.wait(2)
+        return JobResult("cancelled", 137, "", "", 1)
+
+    monkeypatch.setattr(module, "run_job", execute)
+
+    async def exercise():
+        ws = FakeWs()
+        await link._on_job_submit(ws, {"reservation_id": "r1", "job_id": "j1",
+                                       "image": "alpine", "command": ["sleep", "60"]})
+        assert ws.last()["type"] == "JOB_ACCEPTED"
+        link.stop()
+        await link._finish_stopping()
+        assert link.store.status_of("r1") == CONFIRMED
+        assert not link._jobs
+        assert not link._unsent_results
+        await link._report_provider_stops(ws)
+        assert ws.last()["status"] == "provider_stopped"
+        assert link.store.pending_provider_stops() == ["j1"]
+        link.store = ReservationStore(Path(link.store._path))
+        await link._report_provider_stops(ws)
+        assert ws.sent[-1] == ws.sent[-2]
+
+        async def messages():
+            yield json.dumps({"type": "PROVIDER_STOP_ACK", "job_id": "j1"})
+
+        await link._message_loop(messages())
+        assert not link.store.pending_provider_stops()
+
+    run(exercise())
+
+
 def test_unsent_cancelled_result_is_reported_on_a_new_connection(link):
     class DisconnectedWs:
         async def send(self, raw):

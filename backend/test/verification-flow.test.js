@@ -178,18 +178,28 @@ async function setUpTwoConfirmedReservations(buyerToken, imageAndCommand) {
     const worker = new ScriptedWorker(node_id, kp);
     await worker.connect(hub);
 
-    const startsAt = Date.UTC(2029, 0, idx, 10, 0); // different day per node -> no cross-test collision
+    worker.sock.receive({ type: TYPE.HEARTBEAT, ram_mb: 32768,
+      job_capacity: { cpu_cores: 16, ram_mb: 32768 } });
+    const startsAt = Date.now() + 4000;
     const endsAt = startsAt + 3_600_000;
+    const availability = await fetch(`${base}/nodes/${node_id}/availability`, {
+      method: 'POST', headers: { ...authed(providerAuth.token), 'content-type': 'application/json' },
+      body: JSON.stringify({ window_start: startsAt, window_end: endsAt }),
+    });
+    assert.equal(availability.status, 201);
     const reserveRes = await json(await fetch(`${base}/reservations`, {
       method: 'POST', headers: { ...authed(buyerToken), 'content-type': 'application/json' },
       body: JSON.stringify({ node_id, starts_at: startsAt, ends_at: endsAt }),
     }));
-    await fetch(`${base}/reservations/${reserveRes.reservation_id}/confirm`, {
+    assert.ok(reserveRes.reservation_id, reserveRes.error);
+    const confirmed = await fetch(`${base}/reservations/${reserveRes.reservation_id}/confirm`, {
       method: 'POST', headers: authed(buyerToken),
     });
-    results.push({ worker, node_id, reservation_id: reserveRes.reservation_id });
+    assert.ok(confirmed.ok);
+    results.push({ worker, node_id, reservation_id: reserveRes.reservation_id, startsAt });
   }
   void imageAndCommand;
+  await new Promise(resolve => setTimeout(resolve, Math.max(0, results[1].startsAt - Date.now() + 1)));
   return results;
 }
 
@@ -337,10 +347,12 @@ test('a sibling submission failure degrades gracefully -- the first job still se
   const buyer = await signupBuyer();
   const [a, b] = await setUpTwoConfirmedReservations(buyer.token);
   a.worker.scriptResult(null, { status: 'succeeded', exit_code: 0, stdout: 'solo\n', stderr: '' });
-  // Disconnect B's socket right before the submission attempt -- the sibling
-  // is now offline, forcing exactly the degradation path being tested.
-  b.worker.sock.close(1000, 'test disconnect');
-  await tick();
+  // Lose the second worker after capacity checks, during job delivery.
+  const submit = hub.submitJob.bind(hub);
+  const mock = test.mock.method(hub, 'submitJob', (nodeId, job) => {
+    if (nodeId === b.node_id) b.worker.sock.close(1000, 'test disconnect');
+    return submit(nodeId, job);
+  });
 
   const submitRes = await json(await fetch(`${base}/reservations/${a.reservation_id}/jobs`, {
     method: 'POST', headers: { ...authed(buyer.token), 'content-type': 'application/json' },
@@ -349,6 +361,7 @@ test('a sibling submission failure degrades gracefully -- the first job still se
       verify_against_reservation_id: b.reservation_id,
     }),
   }));
+  mock.mock.restore();
   assert.equal(submitRes.verification_degraded, true);
   assert.equal(submitRes.sibling_job_id, null);
 

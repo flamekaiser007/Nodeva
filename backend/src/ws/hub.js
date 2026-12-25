@@ -76,6 +76,11 @@ export class Hub {
     return this._nodes.has(nodeId);
   }
 
+  disconnect(nodeId) {
+    const state = this._nodes.get(nodeId);
+    if (state) this._safeClose(state.socket, 4003, 'listing retired');
+  }
+
   canAcceptConnection(remoteAddress) {
     return this._pendingConnections.size < 256
       && (this._pendingConnectionsByAddress.get(remoteAddress) ?? 0) < 32;
@@ -139,7 +144,11 @@ export class Hub {
       case TYPE.RELEASE_ACK:
         return this._resolvePending(msg, socket);
       case TYPE.JOB_RESULT:
-        return this._onJobResult(state.nodeId, msg);
+        if (this._nodes.get(state.nodeId) !== state) return;
+        if (await this._onJobResult(state.nodeId, msg) && msg.status === 'provider_stopped') {
+          this._send(socket, { type: TYPE.PROVIDER_STOP_ACK, job_id: msg.job_id });
+        }
+        return;
       case TYPE.JOB_GPU_METRICS:
         return this._onJobGpuMetrics(state.nodeId, msg);
       case TYPE.JOB_STARTED:

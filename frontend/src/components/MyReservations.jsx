@@ -235,19 +235,22 @@ function ReservationCard({ reservation, busyId, expanded, snapshot, loading, onT
   const { status, job_status: jobStatus, reservation_id: id, verification_group_id: verification } = reservation
   const pending = status === 'running' && Boolean(reservation.cancel_requested_at)
   const canCancelBooking = ['held', 'confirmed'].includes(status) && !reservation.has_job
-  const canCancelJob = status === 'running' && (verification || ['starting', 'running'].includes(jobStatus))
+  const canCancelJob = status === 'running' && !reservation.provider_stopped && (verification || ['starting', 'running'].includes(jobStatus))
   const canCancel = canCancelBooking || canCancelJob
-  const statusLabel = reservation.idle_released_at ? 'Released for inactivity'
+  const statusLabel = reservation.listing_retired_at ? 'Listing retired'
+    : reservation.retirement_deadline && isActive(reservation) ? 'Waiting for provider'
+    : reservation.idle_released_at ? 'Released for inactivity'
     : pending ? 'Cancellation pending' : bookingLabels[status] ?? status.replaceAll('_', ' ')
   const idleDeadline = Date.parse(reservation.idle_release_deadline)
-  const canScheduleRelease = status === 'confirmed' && !reservation.has_job &&
+  const canScheduleRelease = status === 'confirmed' && !reservation.has_job && !reservation.provider_stopped &&
     (reservation.idle_release_at || (idleDeadline > Date.now() && idleDeadline < Date.parse(reservation.ends_at)))
   const statusColor = pending || ['held', 'disputed'].includes(status)
     ? 'bg-amber-50 text-amber-900'
     : ['confirmed', 'running', 'completed'].includes(status)
       ? 'bg-emerald-50 text-emerald-900'
       : status.startsWith('failed') ? 'bg-rose-50 text-rose-800' : 'bg-neutral-100 text-neutral-700'
-  const jobLabel = jobStatus ? jobLabels[jobStatus] ?? jobStatus.replaceAll('_', ' ')
+  const jobLabel = reservation.provider_stopped ? 'Interrupted'
+    : jobStatus ? jobLabels[jobStatus] ?? jobStatus.replaceAll('_', ' ')
     : isActive(reservation) ? 'Awaiting submission' : 'No job submitted'
   const quoted = reservation.quoted_paise == null ? '—' : `₹${(Number(reservation.quoted_paise) / 100).toFixed(2)}`
   const buttonLabel = pending ? 'Cancellation requested'
@@ -292,6 +295,19 @@ function ReservationCard({ reservation, busyId, expanded, snapshot, loading, onT
             </button>
           )}
         </div>
+        {reservation.retirement_deadline && isActive(reservation) && (
+          <p className="mt-2 text-sm text-amber-900">The worker is offline. If it stays offline until {formatDate(reservation.retirement_deadline)}, NODEVA will retire the listing and issue a full refund.</p>
+        )}
+        {reservation.provider_stopped && status === 'confirmed' && !reservation.retirement_deadline && (
+          <p className="mt-2 text-sm text-neutral-700">The worker reconnected. You can submit a new job during your original booking.</p>
+        )}
+        {reservation.listing_retired_at && status === 'failed_provider' && (
+          <p className="mt-2 text-sm text-neutral-700">
+            {reservation.refund_payment_status === 'refunded' ? `Full refund issued for ${quoted}.`
+              : reservation.refund_payment_status === 'captured' ? `Full refund of ${quoted} pending.`
+                : 'The session ended. You owe nothing for this booking.'}
+          </p>
+        )}
         {pending && <p className="mt-2 text-xs text-neutral-600">Waiting for the worker to stop and the booking to settle.</p>}
         {canScheduleRelease && (
           <div className="mt-3 rounded-lg border border-[#dbe5df] p-3 text-sm">

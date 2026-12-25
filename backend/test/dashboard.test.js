@@ -364,7 +364,7 @@ test('a provider cannot retire another provider\'s node', { skip }, async () => 
   assert.ok(stillThere.nodes.find((n) => n.node_id === node_id), "the real owner's node must be untouched");
 });
 
-test('retiring a node with a live reservation is refused, not silently orphaning a booking', { skip }, async () => {
+test('retiring a listing releases its unpaid hold', { skip }, async () => {
   const buyer = await signup('Retire Buyer');
   const { token: providerToken } = await signup('Retire Provider With Live Reservation');
   await fetch(`${base}/providers/me`, { method: 'POST', headers: authed(providerToken) });
@@ -390,10 +390,12 @@ test('retiring a node with a live reservation is refused, not silently orphaning
   const retireRes = await fetch(`${base}/nodes/${node_id}/retire`, {
     method: 'POST', headers: authed(providerToken),
   });
-  assert.equal(retireRes.status, 409);
+  assert.equal(retireRes.status, 200);
+  const booking = await pool.query('SELECT status FROM reservations WHERE reservation_id=$1', [reserveRes.reservation_id]);
+  assert.equal(booking.rows[0].status, 'cancelled');
 
   const dash = await (await fetch(`${base}/providers/me/dashboard`, { headers: authed(providerToken) })).json();
-  assert.ok(dash.nodes.find((n) => n.node_id === node_id), 'must still be listed -- the retire was refused');
+  assert.equal(dash.nodes.find((n) => n.node_id === node_id), undefined);
   worker.sock.close();
 });
 

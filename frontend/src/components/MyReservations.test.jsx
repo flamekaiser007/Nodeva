@@ -52,6 +52,19 @@ test('lets renters opt into idle release and shows released bookings in History'
   expect(screen.queryByRole('checkbox')).toBeNull()
 })
 
+test('retirement shows the full refund and distinguishes pending from issued', async () => {
+  const stopped = { ...running, status: 'failed_provider', job_status: 'failed_provider',
+    listing_retired_at: '2035-01-01T12:15:00Z', quoted_paise: 4300, refund_payment_status: 'captured' }
+  api.myReservations.mockResolvedValue({ reservations: [stopped] })
+  render(<MyReservations defaultOpen />)
+  fireEvent.click(await screen.findByRole('button', { name: /^History/ }))
+  expect(await screen.findByText('Listing retired')).toBeVisible()
+  expect(screen.getByText('Full refund of ₹43.00 pending.')).toBeVisible()
+  api.myReservations.mockResolvedValue({ reservations: [{ ...stopped, refund_payment_status: 'refunded' }] })
+  fireEvent.click(screen.getByRole('button', { name: 'Refresh' }))
+  expect(await screen.findByText('Full refund issued for ₹43.00.')).toBeVisible()
+})
+
 test('shows status and actions on the card and expands GPU and job details on demand', async () => {
   api.getReservation.mockResolvedValue({
     ...running, reserved_gpu_model: 'RTX 4090',

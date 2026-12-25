@@ -17,6 +17,7 @@ import http from 'node:http';
 import crypto from 'node:crypto';
 import { createPool } from '../src/db/pool.js';
 import { retryJobCancellations } from '../src/reservations/reconciler.js';
+import { processRefundRetries } from '../src/payments/refunds.js';
 import { createApp } from '../src/api/server.js';
 import { TYPE } from '../src/ws/protocol.js';
 import { encode } from '../src/lib/canonical.js';
@@ -102,7 +103,8 @@ class HonestWorker {
   }
 }
 
-let pool, server, base, hub, app;
+let pool, server, base, hub, app, reconcileInterruptedJobs;
+const warnings = [];
 let dbAvailable = false;
 try {
   pool = createPool(DATABASE_URL, { connectionTimeoutMillis: 2000 });
@@ -112,7 +114,9 @@ try {
 
 const skip = !dbAvailable && 'requires a reachable Postgres (see docker-compose.yml)';
 if (dbAvailable) {
-  ({ app, hub } = createApp(pool));
+  ({ app, hub, reconcileInterruptedJobs } = createApp(pool, {
+    warningSender: { send: async message => warnings.push(message) },
+  }));
   server = http.createServer(app);
   await new Promise((resolve) => server.listen(0, resolve));
   base = `http://localhost:${server.address().port}`;
@@ -208,6 +212,99 @@ async function submitJob(buyer, reservationId, partnerId, useGpu = false) {
   });
 }
 
+test('a provider stop leaves the booking intact until retirement refunds the entire payment once', { skip }, async () => {
+  const { buyer, worker, providerAuth, reservation_id } = await setUpConfirmedReservation({ cpuCores: 4, ramMb: 8192 });
+  const paymentRef = `pay_${crypto.randomUUID()}`;
+  await pool.query("UPDATE payments SET gateway='razorpay', gateway_ref=$2 WHERE reservation_id=$1", [reservation_id, paymentRef]);
+  assert.equal((await submitJob(buyer, reservation_id)).status, 202);
+  const stop = { type: TYPE.JOB_RESULT, job_id: worker.jobSubmit.job_id, status: 'provider_stopped', duration_seconds: 15 };
+  const ack = worker._awaitMessage((msg) => msg.type === TYPE.PROVIDER_STOP_ACK);
+  worker.sock.receive(stop);
+  assert.equal((await ack).job_id, stop.job_id);
+  worker.sock.receive(stop);
+  worker.sock.receive({ ...stop, status: 'succeeded' });
+  const booking = await json(await fetch(`${base}/reservations/${reservation_id}`, { headers: authed(buyer.token) }));
+  assert.equal(booking.status, 'running');
+  assert.equal(booking.job.provider_stopped, true);
+  const queued = await pool.query('SELECT 1 FROM refund_retries WHERE reservation_id=$1', [reservation_id]);
+  assert.equal(queued.rowCount, 0);
+  const retire = () => fetch(`${base}/nodes/${worker.nodeId}/retire`, { method: 'POST', headers: authed(providerAuth.token) });
+  assert.equal((await retire()).status, 200);
+  assert.equal((await retire()).status, 200);
+  const retired = await json(await fetch(`${base}/reservations/${reservation_id}`, { headers: authed(buyer.token) }));
+  assert.equal(retired.status, 'failed_provider');
+  assert.ok(retired.listing_retired_at);
+  const refunds = [];
+  const gateway = { isConfigured: true, refund: async (...args) => refunds.push(args) };
+  await processRefundRetries(pool, gateway);
+  await processRefundRetries(pool, gateway);
+  assert.deepEqual(refunds.filter(([ref]) => ref === paymentRef), [[paymentRef, 4300]]);
+  const { rows } = await pool.query("SELECT count(*)::int AS count FROM ledger_transactions WHERE reservation_id=$1 AND kind='settle'", [reservation_id]);
+  assert.equal(rows[0].count, 1);
+});
+
+test('a reconnect allows a replacement job on the same paid booking, then retirement cancels it', { skip }, async () => {
+  const { buyer, worker, providerAuth, reservation_id } = await setUpConfirmedReservation({ cpuCores: 4, ramMb: 8192 });
+  assert.equal((await submitJob(buyer, reservation_id)).status, 202);
+  const firstJob = worker.jobSubmit.job_id;
+  const ack = worker._awaitMessage(msg => msg.type === TYPE.PROVIDER_STOP_ACK);
+  worker.sock.receive({ type: TYPE.JOB_RESULT, job_id: firstJob, status: 'provider_stopped' });
+  await ack;
+  worker.sock.close();
+  await reconcileInterruptedJobs();
+  worker.sock = new FakeSocket(msg => worker._onHubMessage(msg));
+  await worker.connect(hub);
+  worker.sock.receive({ type: TYPE.HEARTBEAT, ram_mb: 8192, job_capacity: { cpu_cores: 4, ram_mb: 7168 } });
+  await reconcileInterruptedJobs();
+  const booking = await json(await fetch(`${base}/reservations/${reservation_id}`, { headers: authed(buyer.token) }));
+  assert.equal(booking.status, 'confirmed');
+  assert.equal(booking.job, null);
+  assert.equal((await submitJob(buyer, reservation_id)).status, 202);
+  assert.notEqual(worker.jobSubmit.job_id, firstJob);
+  const retire = await fetch(`${base}/nodes/${worker.nodeId}/retire`, { method: 'POST', headers: authed(providerAuth.token) });
+  assert.equal(retire.status, 200);
+  assert.equal(worker.cancelledJob, worker.jobSubmit.job_id);
+  const { rows } = await pool.query('SELECT status FROM reservations WHERE reservation_id=$1', [reservation_id]);
+  assert.equal(rows[0].status, 'failed_provider');
+});
+
+test('reconnect clears warnings, while a sustained disconnect retires the listing and refunds once', { skip }, async () => {
+  const { buyer, worker, reservation_id } = await setUpConfirmedReservation({ cpuCores: 4, ramMb: 8192 });
+  assert.equal((await submitJob(buyer, reservation_id)).status, 202);
+  const booking = async () => json(await fetch(`${base}/reservations/${reservation_id}`, { headers: authed(buyer.token) }));
+  const notices = () => warnings.filter(w => w.text.includes(worker.nodeId));
+  const advance = async minutes => {
+    await pool.query("UPDATE compute_nodes SET disconnected_at=now()-$2::integer*interval '1 minute' WHERE node_id=$1", [worker.nodeId, minutes]);
+    await Promise.all([reconcileInterruptedJobs(), reconcileInterruptedJobs()]);
+  };
+  worker.sock.close();
+  await reconcileInterruptedJobs();
+  assert.equal(notices().length, 1);
+  await advance(5);
+  assert.equal(notices().length, 2);
+  worker.sock = new FakeSocket((msg) => worker._onHubMessage(msg));
+  await worker.connect(hub);
+  await reconcileInterruptedJobs();
+  assert.equal((await booking()).status, 'running');
+  assert.equal(notices().length, 2);
+  worker.sock.close();
+  await reconcileInterruptedJobs();
+  await advance(5);
+  await advance(10);
+  assert.equal(notices().length, 5);
+  assert.equal((await booking()).status, 'running');
+  const before = await pool.query("SELECT 1 FROM ledger_transactions WHERE reservation_id=$1 AND kind='settle'", [reservation_id]);
+  assert.equal(before.rowCount, 0);
+  await advance(15);
+  assert.equal((await booking()).status, 'failed_provider');
+  assert.ok((await booking()).listing_retired_at);
+  const { rows } = await pool.query('SELECT status FROM compute_nodes WHERE node_id=$1', [worker.nodeId]);
+  assert.equal(rows[0].status, 'draining');
+  const refunds = await pool.query(`SELECT e.amount_paise FROM ledger_entries e JOIN ledger_transactions t USING(txn_id)
+    JOIN ledger_accounts a USING(account_id) WHERE t.reservation_id=$1 AND a.kind='refunds'`, [reservation_id]);
+  assert.deepEqual(refunds.rows, [{ amount_paise: 4300 }]);
+});
+
 test('a job carries the reserved node\'s own advertised RAM and CPU limits', { skip }, async () => {
   const { buyer, worker, reservation_id } = await setUpConfirmedReservation({
     cpuCores: 16, ramMb: 32768,
@@ -236,6 +333,26 @@ test('a differently specced node gets its OWN limits, not a shared constant', { 
   assert.equal(worker.jobSubmit.cpus, 4);
 });
 
+
+test('a verification peer can settle after the interrupted worker reconnects', { skip }, async () => {
+  const a = await setUpConfirmedReservation({ cpuCores: 4, ramMb: 8192 });
+  const b = await setUpConfirmedReservation({ cpuCores: 4, ramMb: 8192, buyer: a.buyer });
+  assert.equal((await submitJob(a.buyer, a.reservation_id, b.reservation_id)).status, 202);
+  const ack = b.worker._awaitMessage(msg => msg.type === TYPE.PROVIDER_STOP_ACK);
+  b.worker.sock.receive({ type: TYPE.JOB_RESULT, job_id: b.worker.jobSubmit.job_id, status: 'provider_stopped' });
+  await ack;
+  b.worker.sock.close();
+  await reconcileInterruptedJobs();
+  a.worker.sock.receive({ type: TYPE.JOB_RESULT, job_id: a.worker.jobSubmit.job_id,
+    status: 'succeeded', exit_code: 0, duration_seconds: 5 });
+  const status = async id => (await json(await fetch(`${base}/reservations/${id}`, { headers: authed(a.buyer.token) }))).status;
+  assert.equal(await status(b.reservation_id), 'running');
+  b.worker.sock = new FakeSocket(msg => b.worker._onHubMessage(msg));
+  await b.worker.connect(hub);
+  await reconcileInterruptedJobs();
+  assert.equal(await status(b.reservation_id), 'confirmed');
+  assert.equal(await status(a.reservation_id), 'completed');
+});
 
 test('a verified cancellation is queued for an offline worker and settles both reservations', { skip }, async () => {
   const a = await setUpConfirmedReservation({ cpuCores: 4, ramMb: 8192 });
