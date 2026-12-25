@@ -53,39 +53,61 @@ export async function issueRefund(pool, gateway, { paymentId, reservationId, gat
  * than retried forever -- that is the row that actually needs a human,
  * everything before it is expected to resolve on its own.
  */
-export async function processRefundRetries(pool, gateway) {
+export async function processRefundRetries(pool, gateway, reservationId = null) {
   if (!gateway?.isConfigured) return { processed: 0 };
   const { rows } = await pool.query(
-    `SELECT * FROM refund_retries WHERE status='pending' AND next_attempt_at <= now()
-     ORDER BY next_attempt_at LIMIT 20`);
+    `SELECT retry_id FROM refund_retries WHERE status='pending' AND next_attempt_at <= now()
+       AND ($1::uuid IS NULL OR reservation_id=$1)
+     ORDER BY next_attempt_at LIMIT 20`, [reservationId]);
 
-  for (const row of rows) {
+  let processed = 0;
+  for (const { retry_id } of rows) {
+    const client = await pool.connect();
     try {
-      await gateway.refund(row.gateway_ref, row.amount_paise);
-      await pool.query('BEGIN');
-      await pool.query("UPDATE payments SET status='refunded' WHERE payment_id=$1", [row.payment_id]);
-      await pool.query("UPDATE refund_retries SET status='succeeded', updated_at=now() WHERE retry_id=$1",
-        [row.retry_id]);
-      await pool.query('COMMIT');
-    } catch (e) {
-      await pool.query('ROLLBACK').catch(() => {});
-      const attempts = row.attempts + 1;
-      if (attempts >= MAX_ATTEMPTS) {
-        logger.error('refund retries exhausted -- manual refund required', {
-          payment_id: row.payment_id, amount_paise: row.amount_paise, attempts, error: e,
-        });
-        refundRetriesExhaustedTotal.inc();
-        await pool.query(
-          "UPDATE refund_retries SET status='exhausted', attempts=$2, last_error=$3, updated_at=now() WHERE retry_id=$1",
-          [row.retry_id, attempts, String(e.message ?? e)]);
-      } else {
-        await pool.query(
-          `UPDATE refund_retries SET attempts=$2, last_error=$3,
-                  next_attempt_at = now() + ($4::bigint * interval '1 millisecond'), updated_at=now()
-            WHERE retry_id=$1`,
-          [row.retry_id, attempts, String(e.message ?? e), backoffMs(attempts)]);
+      await client.query('BEGIN');
+      const { rows: [row] } = await client.query(
+        `SELECT * FROM refund_retries WHERE retry_id=$1 AND status='pending'
+          AND next_attempt_at <= now() FOR UPDATE SKIP LOCKED`, [retry_id]);
+      if (!row) {
+        await client.query('ROLLBACK');
+        continue;
       }
+      processed++;
+      let failure;
+      try {
+        await gateway.refund(row.gateway_ref, row.amount_paise, row.retry_id);
+      } catch (error) {
+        failure = error;
+      }
+      if (!failure) {
+        await client.query("UPDATE payments SET status='refunded' WHERE payment_id=$1", [row.payment_id]);
+        await client.query("UPDATE refund_retries SET status='succeeded', updated_at=now() WHERE retry_id=$1",
+          [row.retry_id]);
+      } else {
+        const attempts = row.attempts + 1;
+        if (attempts >= MAX_ATTEMPTS) {
+          logger.error('refund retries exhausted -- manual refund required', {
+            payment_id: row.payment_id, amount_paise: row.amount_paise, attempts, error: failure,
+          });
+          refundRetriesExhaustedTotal.inc();
+          await client.query(
+            "UPDATE refund_retries SET status='exhausted', attempts=$2, last_error=$3, updated_at=now() WHERE retry_id=$1",
+            [row.retry_id, attempts, String(failure.message ?? failure)]);
+        } else {
+          await client.query(
+            `UPDATE refund_retries SET attempts=$2, last_error=$3,
+                    next_attempt_at = now() + ($4::bigint * interval '1 millisecond'), updated_at=now()
+              WHERE retry_id=$1`,
+            [row.retry_id, attempts, String(failure.message ?? failure), backoffMs(attempts)]);
+        }
+      }
+      await client.query('COMMIT');
+    } catch (error) {
+      await client.query('ROLLBACK').catch(() => {});
+      throw error;
+    } finally {
+      client.release();
     }
   }
-  return { processed: rows.length };
+  return { processed };
 }

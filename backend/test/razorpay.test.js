@@ -129,13 +129,14 @@ test('createOrder posts to the documented endpoint with Basic auth and the right
       assert.equal(order.id, 'order_abc');
     }));
 
-test('refund posts to the payment-scoped refund endpoint with the amount', () =>
+test('refund posts the amount and the stable retry key to the payment-scoped endpoint', () =>
   withMockedFetch(
     () => ({ ok: true, json: async () => ({ id: 'rfnd_1', payment_id: 'pay_1', status: 'processed' }) }),
     async (calls) => {
       const gw = new RazorpayGateway({ keyId: 'k', keySecret: 's' });
-      await gw.refund('pay_1', 4300);
+      await gw.refund('pay_1', 4300, 'test-refund-key');
       assert.equal(calls[0].url, 'https://api.razorpay.com/v1/payments/pay_1/refund');
+      assert.equal(calls[0].opts.headers['X-Refund-Idempotency'], 'test-refund-key');
       assert.deepEqual(JSON.parse(calls[0].opts.body), { amount: 4300 });
     }));
 

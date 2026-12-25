@@ -18,6 +18,7 @@ import crypto from 'node:crypto';
 import { createPool } from '../src/db/pool.js';
 import { retryJobCancellations } from '../src/reservations/reconciler.js';
 import { processRefundRetries } from '../src/payments/refunds.js';
+import { UnconfiguredGateway } from '../src/payments/razorpay.js';
 import { createApp } from '../src/api/server.js';
 import { TYPE } from '../src/ws/protocol.js';
 import { encode } from '../src/lib/canonical.js';
@@ -103,8 +104,9 @@ class HonestWorker {
   }
 }
 
-let pool, server, base, hub, app, reconcileInterruptedJobs;
+let pool, server, base, hub, app, reconcileInterruptedJobs, closeEndedBookings;
 const warnings = [];
+const gateway = new UnconfiguredGateway();
 let dbAvailable = false;
 try {
   pool = createPool(DATABASE_URL, { connectionTimeoutMillis: 2000 });
@@ -114,7 +116,8 @@ try {
 
 const skip = !dbAvailable && 'requires a reachable Postgres (see docker-compose.yml)';
 if (dbAvailable) {
-  ({ app, hub, reconcileInterruptedJobs } = createApp(pool, {
+  ({ app, hub, reconcileInterruptedJobs, closeEndedBookings } = createApp(pool, {
+    paymentGateway: gateway,
     warningSender: { send: async message => warnings.push(message) },
   }));
   server = http.createServer(app);
@@ -212,6 +215,74 @@ async function submitJob(buyer, reservationId, partnerId, useGpu = false) {
   });
 }
 
+for (const scenario of [
+  { name: 'early', seconds: 1800, refund: 2150, provider: 1935 },
+  { name: 'on time', seconds: 3600, refund: 0, provider: 3870 },
+]) {
+  test(`a job ending ${scenario.name} settles both shares automatically`, { skip }, async (t) => {
+    const { buyer, worker, providerAuth, reservation_id } = await setUpConfirmedReservation({ cpuCores: 4, ramMb: 8192 });
+    const paymentRef = `pay_${crypto.randomUUID()}`;
+    await pool.query("UPDATE payments SET gateway='razorpay', gateway_ref=$2 WHERE reservation_id=$1", [reservation_id, paymentRef]);
+    const refunds = [];
+    t.mock.getter(gateway, 'isConfigured', () => true);
+    t.mock.method(gateway, 'refund', async (ref, amount) => refunds.push([ref, amount]));
+
+    const earnings = async () => (await json(await fetch(`${base}/providers/me/dashboard`,
+      { headers: authed(providerAuth.token) }))).earnings;
+    assert.equal((await earnings()).available_paise, 0);
+    assert.equal((await submitJob(buyer, reservation_id)).status, 202);
+    if (scenario.name === 'on time') {
+      await pool.query("UPDATE reservations SET slot=tstzrange(now()-interval '1 hour', now()) WHERE reservation_id=$1", [reservation_id]);
+    }
+    const result = { type: TYPE.JOB_RESULT, job_id: worker.jobSubmit.job_id,
+      status: 'succeeded', duration_seconds: scenario.seconds };
+    worker.sock.receive(result);
+    worker.sock.receive(result);
+
+    const booking = async () => (await json(await fetch(`${base}/reservations`, { headers: authed(buyer.token) })))
+      .reservations.find(r => r.reservation_id === reservation_id);
+    const expectedStatus = scenario.refund > 0 ? 'refunded' : 'captured';
+    for (let i = 0; i < 40; i++) {
+      const snapshot = await booking();
+      if (snapshot.status === 'completed' && snapshot.refund_payment_status === expectedStatus) break;
+      await new Promise(resolve => setTimeout(resolve, 50));
+    }
+    const snapshot = await booking();
+    assert.equal(snapshot.status, 'completed');
+    assert.equal(snapshot.refunded_paise, scenario.refund);
+    assert.equal(snapshot.refund_payment_status, expectedStatus);
+    if (scenario.name === 'early') assert.ok(Date.parse(snapshot.ends_at) > Date.now());
+    assert.equal((await earnings()).available_paise, scenario.provider);
+    assert.equal((await earnings()).pending_paise, 0);
+    await processRefundRetries(pool, gateway, reservation_id);
+    assert.deepEqual(refunds, scenario.refund ? [[paymentRef, scenario.refund]] : []);
+
+    const { rows } = await pool.query(
+      `SELECT a.kind, sum(e.amount_paise)::bigint AS amount FROM ledger_transactions t
+        JOIN ledger_entries e USING (txn_id) JOIN ledger_accounts a USING (account_id)
+        WHERE t.reservation_id=$1 GROUP BY a.kind`, [reservation_id]);
+    const balances = Object.fromEntries(rows.map(({ kind, amount }) => [kind, amount]));
+    assert.equal(balances.user_escrow, 0);
+    assert.equal(balances.provider_balance, scenario.provider);
+    assert.equal(balances.refunds ?? 0, scenario.refund);
+    assert.equal(Object.values(balances).reduce((total, amount) => total + amount, 0), 0);
+  });
+}
+
+test('a paid slot without a job closes at its end without counting a job', { skip }, async () => {
+  const { buyer, providerAuth, reservation_id } = await setUpConfirmedReservation({ cpuCores: 4, ramMb: 8192 });
+  await closeEndedBookings();
+  const dashboard = async () => json(await fetch(`${base}/providers/me/dashboard`, { headers: authed(providerAuth.token) }));
+  assert.equal((await dashboard()).earnings.available_paise, 0);
+  await pool.query(`UPDATE reservations SET slot=tstzrange(now()-interval '1 hour',now()) WHERE reservation_id=$1`, [reservation_id]);
+  const lateCancel = await fetch(`${base}/reservations/${reservation_id}/cancel`, { method: 'POST', headers: authed(buyer.token) });
+  assert.equal(lateCancel.status, 409);
+  await Promise.all([closeEndedBookings(), closeEndedBookings()]);
+  const result = await dashboard();
+  assert.equal(result.earnings.available_paise, 3870);
+  assert.equal(result.reputation.jobs_total, 0);
+});
+
 test('a provider stop leaves the booking intact until retirement refunds the entire payment once', { skip }, async () => {
   const { buyer, worker, providerAuth, reservation_id } = await setUpConfirmedReservation({ cpuCores: 4, ramMb: 8192 });
   const paymentRef = `pay_${crypto.randomUUID()}`;
@@ -237,7 +308,7 @@ test('a provider stop leaves the booking intact until retirement refunds the ent
   assert.equal(retired.status, 'failed_provider');
   assert.ok(retired.listing_retired_at);
   const refunds = [];
-  const gateway = { isConfigured: true, refund: async (...args) => refunds.push(args) };
+  const gateway = { isConfigured: true, refund: async (ref, amount) => refunds.push([ref, amount]) };
   await processRefundRetries(pool, gateway);
   await processRefundRetries(pool, gateway);
   assert.deepEqual(refunds.filter(([ref]) => ref === paymentRef), [[paymentRef, 4300]]);
@@ -271,18 +342,21 @@ test('a reconnect allows a replacement job on the same paid booking, then retire
 });
 
 test('reconnect clears warnings, while a sustained disconnect retires the listing and refunds once', { skip }, async () => {
-  const { buyer, worker, reservation_id } = await setUpConfirmedReservation({ cpuCores: 4, ramMb: 8192 });
+  const { buyer, worker, reservation_id, providerAuth } = await setUpConfirmedReservation({ cpuCores: 4, ramMb: 8192 });
   assert.equal((await submitJob(buyer, reservation_id)).status, 202);
   const booking = async () => json(await fetch(`${base}/reservations/${reservation_id}`, { headers: authed(buyer.token) }));
   const notices = () => warnings.filter(w => w.text.includes(worker.nodeId));
-  const advance = async minutes => {
-    await pool.query("UPDATE compute_nodes SET disconnected_at=now()-$2::integer*interval '1 minute' WHERE node_id=$1", [worker.nodeId, minutes]);
-    await Promise.all([reconcileInterruptedJobs(), reconcileInterruptedJobs()]);
-  };
   worker.sock.close();
   await reconcileInterruptedJobs();
   assert.equal(notices().length, 1);
-  await advance(5);
+  const renterBookings = async () => (await json(await fetch(`${base}/reservations`, { headers: authed(buyer.token) }))).reservations;
+  const deadline = Date.parse((await renterBookings()).find(r => r.reservation_id === reservation_id).retirement_deadline);
+  const dashboard = await json(await fetch(`${base}/providers/me/dashboard`, { headers: authed(providerAuth.token) }));
+  const machine = dashboard.nodes.find(n => n.node_id === worker.nodeId);
+  assert.equal(machine.retirement_deadline, deadline);
+  assert.ok(Math.abs(deadline - Date.parse(machine.disconnected_at) - 540000) < 1000);
+  await pool.query("UPDATE compute_nodes SET disconnected_at=now()-interval '3 minutes 15 seconds' WHERE node_id=$1", [worker.nodeId]);
+  await reconcileInterruptedJobs();
   assert.equal(notices().length, 2);
   worker.sock = new FakeSocket((msg) => worker._onHubMessage(msg));
   await worker.connect(hub);
@@ -291,20 +365,56 @@ test('reconnect clears warnings, while a sustained disconnect retires the listin
   assert.equal(notices().length, 2);
   worker.sock.close();
   await reconcileInterruptedJobs();
-  await advance(5);
-  await advance(10);
+  // Simulate 30 minutes of work, followed by an outage with 30 minutes left.
+  const elapsed = async seconds => {
+    await pool.query(`WITH offline AS (
+      UPDATE compute_nodes SET disconnected_at=now()-$2::integer*interval '1 second'
+      WHERE node_id=$1 RETURNING disconnected_at
+    ), booking AS (
+      UPDATE reservations SET slot=tstzrange(disconnected_at-interval '30 minutes', disconnected_at+interval '30 minutes')
+      FROM offline WHERE reservation_id=$3 RETURNING lower(slot) AS started
+    )
+    UPDATE jobs SET started_at=started FROM booking WHERE reservation_id=$3`, [worker.nodeId, seconds, reservation_id]);
+    await Promise.all([reconcileInterruptedJobs(), reconcileInterruptedJobs()]);
+  };
+  await elapsed(91);
+  await elapsed(181);
   assert.equal(notices().length, 5);
   assert.equal((await booking()).status, 'running');
   const before = await pool.query("SELECT 1 FROM ledger_transactions WHERE reservation_id=$1 AND kind='settle'", [reservation_id]);
   assert.equal(before.rowCount, 0);
-  await advance(15);
+  await elapsed(269);
+  assert.equal((await booking()).status, 'running');
+  await elapsed(271);
   assert.equal((await booking()).status, 'failed_provider');
   assert.ok((await booking()).listing_retired_at);
   const { rows } = await pool.query('SELECT status FROM compute_nodes WHERE node_id=$1', [worker.nodeId]);
   assert.equal(rows[0].status, 'draining');
   const refunds = await pool.query(`SELECT e.amount_paise FROM ledger_entries e JOIN ledger_transactions t USING(txn_id)
     JOIN ledger_accounts a USING(account_id) WHERE t.reservation_id=$1 AND a.kind='refunds'`, [reservation_id]);
-  assert.deepEqual(refunds.rows, [{ amount_paise: 4300 }]);
+  assert.deepEqual(refunds.rows, [{ amount_paise: 2150 }]);
+  const partial = await json(await fetch(`${base}/providers/me/dashboard`, { headers: authed(providerAuth.token) }));
+  assert.equal(partial.earnings.pending_paise, 0);
+  assert.equal(partial.earnings.available_paise, 1935);
+  assert.equal((await renterBookings()).find(r => r.reservation_id === reservation_id).refunded_paise, 2150);
+});
+
+test('a short booking receives all warnings before retirement without a periodic sweep', { skip }, async () => {
+  const { worker, reservation_id } = await setUpConfirmedReservation({ cpuCores: 4, ramMb: 8192 });
+  await pool.query(`UPDATE reservations SET slot=tstzrange(lower(slot),now()+interval '20 seconds')
+    WHERE reservation_id=$1`, [reservation_id]);
+  worker.sock.close();
+  await reconcileInterruptedJobs();
+  const end = Date.now() + 6000;
+  while (Date.now() < end) {
+    const { rows } = await pool.query('SELECT status FROM reservations WHERE reservation_id=$1', [reservation_id]);
+    if (rows[0].status === 'failed_provider') break;
+    await new Promise(resolve => setTimeout(resolve, 100));
+  }
+  const notices = warnings.filter(w => w.text.includes(worker.nodeId));
+  assert.equal(notices.length, 3);
+  const { rows } = await pool.query('SELECT listing_retired_at FROM reservations WHERE reservation_id=$1', [reservation_id]);
+  assert.ok(rows[0].listing_retired_at);
 });
 
 test('a job carries the reserved node\'s own advertised RAM and CPU limits', { skip }, async () => {

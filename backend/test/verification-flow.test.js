@@ -108,6 +108,10 @@ class ScriptedWorker {
       this.sock.receive({ type: TYPE.COMMITTED, reservation_id: msg.reservation_id });
       return;
     }
+    if (msg.type === TYPE.RESERVE_RELEASE) {
+      this.sock.receive({ type: TYPE.RELEASE_ACK, reservation_id: msg.reservation_id });
+      return;
+    }
     if (msg.type === TYPE.JOB_SUBMIT) {
       await tick();
       this.sock.receive({ type: TYPE.JOB_ACCEPTED, job_id: msg.job_id });

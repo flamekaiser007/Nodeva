@@ -63,10 +63,12 @@ export class RazorpayGateway {
     return body; // { id, amount, currency, status, ... }
   }
 
-  async refund(paymentId, amountPaise) {
+  async refund(paymentId, amountPaise, idempotencyKey) {
+    const headers = { authorization: this._authHeader(), 'content-type': 'application/json' };
+    if (idempotencyKey) headers['X-Refund-Idempotency'] = idempotencyKey;
     const res = await fetch(`${API_BASE}/payments/${paymentId}/refund`, {
       method: 'POST',
-      headers: { authorization: this._authHeader(), 'content-type': 'application/json' },
+      headers,
       body: JSON.stringify({ amount: amountPaise }),
     });
     const body = await res.json().catch(() => null);

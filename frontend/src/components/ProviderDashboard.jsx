@@ -217,8 +217,11 @@ export default function ProviderDashboard() {
         <summary className="px-4 py-4 text-lg font-semibold tracking-tight text-[#142b24] sm:px-6">Earnings &amp; reputation</summary>
         <div className="space-y-4 border-t border-[#e3ebe5] p-4 sm:p-6">
           <div>
-            <p className="text-sm text-[#466056]">All-time earnings</p>
+            <p className="text-sm text-[#466056]">Available earnings</p>
             <p className="mt-1 break-words text-3xl font-semibold tracking-tight text-[#153c32] tabular-nums">{paise(earnings.available_paise)}</p>
+            <p className="mt-1 text-xs text-[#466056]">
+              Earnings become available when each session ends, including early finishes.
+            </p>
           </div>
           <div className="grid grid-cols-2 overflow-hidden rounded-xl border border-[#dbe5df] bg-[#dbe5df] gap-px">
             <Stat label="Last 24 hours" value={paise(earnings.today_paise)} />
@@ -454,7 +457,7 @@ function NodeCard({ node, onRefresh, onSchedule }) {
           <p className="break-all">Node ID <code>{node.node_id}</code></p>
           <p>Hourly price for the app <strong>{node.price_paise_hr} paise/hour</strong></p>
           <p className="break-all">Enrolled public key <code>{node.public_key_hex}</code></p>
-          <p>Keep the worker running during bookings. If it disconnects, reconnect within 15 minutes to avoid retirement and full refunds.</p>
+          <p>After a disconnect, you have 15% of the remaining booking time to reconnect. If the listing retires automatically, renters get a refund for unused time.</p>
           <p>For a manual worker, use the same <code>--identity-path</code> you used to enroll. Press Ctrl+C in its terminal to go offline.</p>
         </div>
       </details>
@@ -581,8 +584,8 @@ function machineStatus(node) {
   const neutral = 'bg-neutral-200 text-neutral-800'
   const warning = 'bg-amber-100 text-amber-900'
   if (!node.online && node.retirement_deadline) {
-    const deadline = new Date(node.retirement_deadline).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })
-    return { label: 'Reconnect required', tone: warning, action: `Reconnect by ${deadline} or NODEVA will retire this listing and refund affected renters in full.` }
+    const deadline = new Date(node.retirement_deadline).toLocaleString([], { dateStyle: 'medium', timeStyle: 'medium' })
+    return { label: 'Reconnect required', tone: warning, action: `Reconnect by ${deadline} or NODEVA will retire this listing and refund unused time.` }
   }
   if (!node.online) return { label: 'Worker offline', tone: neutral }
   if (node.heartbeat?.docker_reachable === false) {

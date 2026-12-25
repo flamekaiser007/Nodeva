@@ -7,11 +7,12 @@ import {
   expireStaleHolds, reconcileExpiredMismatches, reconcileTerminalSlots, retryJobCancellations, releaseIdleReservations,
 } from './reservations/reconciler.js';
 import { processRefundRetries } from './payments/refunds.js';
+import { releaseProviderEarnings } from './payments/settle.js';
 import { logger } from './observability/logger.js';
 import { refreshBacklogGauges } from './observability/backlog.js';
 
 const pool = createPool();
-const { app, hub, paymentGateway, releaseIdleReservation, reconcileInterruptedJobs } = createApp(pool);
+const { app, hub, paymentGateway, releaseIdleReservation, reconcileInterruptedJobs, closeEndedBookings } = createApp(pool);
 const { TLS_CERT_FILE, TLS_KEY_FILE } = process.env;
 if (Boolean(TLS_CERT_FILE) !== Boolean(TLS_KEY_FILE)) {
   throw new Error('Set both TLS_CERT_FILE and TLS_KEY_FILE to enable HTTPS');
@@ -70,18 +71,21 @@ setInterval(() => {
   retryJobCancellations(pool, hub).catch((error) => logger.error('job cancellation retry failed', { error }));
 }, 15_000);
 
-let releasingIdle = false;
-setInterval(async () => {
-  if (releasingIdle) return;
-  releasingIdle = true;
+let checkingBookings = false;
+async function reconcileBookings() {
+  if (checkingBookings) return;
+  checkingBookings = true;
   try {
-    await releaseIdleReservations(pool, releaseIdleReservation);
-  } catch (error) {
-    logger.error('idle reservation release sweep failed', { error });
+    await releaseIdleReservations(pool, releaseIdleReservation)
+      .catch(error => logger.error('idle reservation release sweep failed', { error }));
+    await closeEndedBookings().catch(error => logger.error('booking end sweep failed', { error }));
+    await releaseProviderEarnings(pool).catch(error => logger.error('provider earnings release failed', { error }));
   } finally {
-    releasingIdle = false;
+    checkingBookings = false;
   }
-}, 15_000);
+}
+reconcileBookings();
+setInterval(reconcileBookings, 15_000);
 
 // Retries a compensating refund that failed on its first attempt (gateway
 // outage, network blip, rate limit) -- see payments/refunds.js. A no-op

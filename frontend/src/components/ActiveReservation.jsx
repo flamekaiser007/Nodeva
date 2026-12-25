@@ -13,7 +13,7 @@ const STEP_LABEL = {
   completed: 'Completed',
   cancelled: 'Cancelled',
   failed_user: 'Failed (your workload)',
-  failed_provider: 'Provider failure — full refund due',
+  failed_provider: 'Provider failure — see My Reservations for refund details',
 }
 
 // Mirrors reservations/machine.js's lifecycle on the client, one reservation
@@ -160,10 +160,13 @@ export default function ActiveReservation({ reservation, onSettled }) {
       {cancelMessage && <div className="mb-3 rounded bg-emerald-50 px-3 py-2 text-sm text-emerald-800">{cancelMessage}</div>}
 
       {status === 'held' && (
-        <button onClick={confirm} disabled={busy}
-          className="rounded bg-emerald-700 px-4 py-2 font-medium text-white hover:bg-emerald-800 disabled:opacity-50">
-          {busy ? 'Confirming…' : `Confirm & Pay ₹${(reservation.quoted_paise / 100).toFixed(2)}`}
-        </button>
+        <>
+          <p className="mb-3 text-sm text-neutral-600">NODEVA holds the booking total. If your job finishes early, you get a refund for unused time. A booking with no job still costs the full amount unless you release it.</p>
+          <button onClick={confirm} disabled={busy}
+            className="rounded bg-emerald-700 px-4 py-2 font-medium text-white hover:bg-emerald-800 disabled:opacity-50">
+            {busy ? 'Confirming…' : `Confirm & Pay ₹${(reservation.quoted_paise / 100).toFixed(2)}`}
+          </button>
+        </>
       )}
 
       {status === 'confirmed' && (

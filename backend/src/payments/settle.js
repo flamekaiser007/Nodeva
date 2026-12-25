@@ -17,9 +17,8 @@ export function split(totalPaise, feeBps = PLATFORM_FEE_BPS) {
   return { provider, platform, total: totalPaise };
 }
 
-// Price a reservation up front. Billing granularity is the reservation window,
-// not the job: booking 10:00-11:00 occupies the node for an hour whether or not
-// the user uses it.
+// Quote the entire reserved window up front. A completed job can earn a
+// partial refund based on its measured runtime.
 export function quote(pricePaiseHr, startsAt, endsAt) {
   const seconds = Math.round((endsAt - startsAt) / 1000);
   if (seconds <= 0) throw new Error('reservation window must be positive');
@@ -42,4 +41,38 @@ export function meteredCharge(quotedPaise, pricePaiseHr, computeSeconds, {
   );
   const metered = Math.ceil((pricePaiseHr * billableMinutes) / 60);
   return Math.min(metered, quotedPaise);
+}
+
+// Claim due earnings and post both sides of the transfer in one statement.
+// A rollback restores the claim. Concurrent sweeps skip locked reservations.
+export async function releaseProviderEarnings(pool, reservationId = null) {
+  const result = await pool.query(
+    `WITH due AS (
+       SELECT reservation_id FROM provider_earnings
+        WHERE released_at IS NULL AND release_at <= statement_timestamp()
+          AND ($1::uuid IS NULL OR reservation_id=$1)
+        ORDER BY release_at, reservation_id LIMIT 100 FOR UPDATE SKIP LOCKED
+     ), released AS (
+       UPDATE provider_earnings SET released_at=statement_timestamp()
+        WHERE reservation_id IN (SELECT reservation_id FROM due)
+        RETURNING reservation_id, provider_id, charge_paise, provider_paise
+     ), transfers AS (
+       INSERT INTO ledger_transactions (kind, reservation_id, idempotency_key)
+       SELECT 'release_earnings', reservation_id, 'release-earnings-' || reservation_id FROM released
+       RETURNING txn_id, reservation_id
+     )
+     INSERT INTO ledger_entries (txn_id, account_id, amount_paise)
+     SELECT t.txn_id, a.account_id, movement.amount
+       FROM transfers t JOIN released e USING (reservation_id)
+       JOIN reservations r USING (reservation_id)
+       CROSS JOIN LATERAL (VALUES
+         ('user_escrow', r.user_id, NULL::uuid, -e.charge_paise),
+         ('provider_balance', NULL::uuid, e.provider_id, e.provider_paise),
+         ('platform_revenue', NULL::uuid, NULL::uuid, e.charge_paise-e.provider_paise)
+       ) AS movement(kind, user_id, provider_id, amount)
+       JOIN ledger_accounts a ON a.kind=movement.kind
+         AND a.owner_user_id IS NOT DISTINCT FROM movement.user_id
+         AND a.owner_provider_id IS NOT DISTINCT FROM movement.provider_id
+       WHERE movement.amount <> 0`, [reservationId]);
+  return result.rowCount;
 }

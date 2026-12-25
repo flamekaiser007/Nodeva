@@ -63,6 +63,17 @@ test('retirement shows the full refund and distinguishes pending from issued', a
   api.myReservations.mockResolvedValue({ reservations: [{ ...stopped, refund_payment_status: 'refunded' }] })
   fireEvent.click(screen.getByRole('button', { name: 'Refresh' }))
   expect(await screen.findByText('Full refund issued for ₹43.00.')).toBeVisible()
+  api.myReservations.mockResolvedValue({ reservations: [{ ...stopped, refunded_paise: 2150 }] })
+  fireEvent.click(screen.getByRole('button', { name: 'Refresh' }))
+  expect(await screen.findByText('Refund of ₹21.50 pending.')).toBeVisible()
+})
+
+test('a completed job shows the actual charge and refund for unused time', async () => {
+  api.myReservations.mockResolvedValue({ reservations: [{ ...running, status: 'completed',
+    job_status: 'succeeded', refunded_paise: 2100, refund_payment_status: 'refunded' }] })
+  render(<MyReservations defaultOpen />)
+  fireEvent.click(await screen.findByRole('button', { name: /^History/ }))
+  expect(await screen.findByText('Charged ₹21.00 for compute time. Refund issued for ₹21.00.')).toBeVisible()
 })
 
 test('shows status and actions on the card and expands GPU and job details on demand', async () => {

@@ -253,6 +253,9 @@ function ReservationCard({ reservation, busyId, expanded, snapshot, loading, onT
     : jobStatus ? jobLabels[jobStatus] ?? jobStatus.replaceAll('_', ' ')
     : isActive(reservation) ? 'Awaiting submission' : 'No job submitted'
   const quoted = reservation.quoted_paise == null ? '—' : `₹${(Number(reservation.quoted_paise) / 100).toFixed(2)}`
+  const refundPaise = reservation.refunded_paise ?? reservation.quoted_paise
+  const refund = `₹${(refundPaise / 100).toFixed(2)}`
+  const fullRefund = refundPaise === reservation.quoted_paise
   const buttonLabel = pending ? 'Cancellation requested'
     : busyId === id ? 'Cancelling…'
       : canCancelJob ? (verification ? 'Cancel verified jobs' : 'Cancel job') : 'Cancel reservation'
@@ -296,16 +299,26 @@ function ReservationCard({ reservation, busyId, expanded, snapshot, loading, onT
           )}
         </div>
         {reservation.retirement_deadline && isActive(reservation) && (
-          <p className="mt-2 text-sm text-amber-900">The worker is offline. If it stays offline until {formatDate(reservation.retirement_deadline)}, NODEVA will retire the listing and issue a full refund.</p>
+          <p className="mt-2 text-sm text-amber-900">The worker is offline. If it stays offline until {new Date(reservation.retirement_deadline).toLocaleString()}, NODEVA will retire the listing and refund unused time.</p>
         )}
         {reservation.provider_stopped && status === 'confirmed' && !reservation.retirement_deadline && (
           <p className="mt-2 text-sm text-neutral-700">The worker reconnected. You can submit a new job during your original booking.</p>
         )}
+        {status === 'completed' && reservation.refunded_paise > 0 && (
+          <p className="mt-2 text-sm text-neutral-700">
+            Charged ₹{((reservation.quoted_paise - refundPaise) / 100).toFixed(2)} for compute time.{' '}
+            {reservation.refund_payment_status === 'refunded' ? `Refund issued for ${refund}.`
+              : reservation.refund_payment_status === 'captured' ? `Refund of ${refund} pending.`
+                : `Unused time worth ${refund} was credited to the test ledger.`}
+          </p>
+        )}
         {reservation.listing_retired_at && status === 'failed_provider' && (
           <p className="mt-2 text-sm text-neutral-700">
-            {reservation.refund_payment_status === 'refunded' ? `Full refund issued for ${quoted}.`
-              : reservation.refund_payment_status === 'captured' ? `Full refund of ${quoted} pending.`
-                : 'The session ended. You owe nothing for this booking.'}
+            {refundPaise === 0 ? 'The full booking amount covered your compute usage.'
+              : reservation.refund_payment_status === 'refunded' ? `${fullRefund ? 'Full refund' : 'Refund'} issued for ${refund}.`
+                : reservation.refund_payment_status === 'captured' ? `${fullRefund ? 'Full refund' : 'Refund'} of ${refund} pending.`
+                  : fullRefund ? 'The session ended. You owe nothing for this booking.'
+                    : `Unused time worth ${refund} was credited to the test ledger.`}
           </p>
         )}
         {pending && <p className="mt-2 text-xs text-neutral-600">Waiting for the worker to stop and the booking to settle.</p>}

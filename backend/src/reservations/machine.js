@@ -34,7 +34,7 @@ export const S = {
 const EDGES = {
   [S.PENDING]:   [S.HELD, S.EXPIRED, S.CANCELLED],
   [S.HELD]:      [S.CONFIRMED, S.EXPIRED, S.CANCELLED],
-  [S.CONFIRMED]: [S.RUNNING, S.CANCELLED, S.FAILED_PROVIDER],
+  [S.CONFIRMED]: [S.RUNNING, S.CANCELLED, S.FAILED_PROVIDER, S.COMPLETED],
   [S.RUNNING]:   [S.CANCELLED, S.COMPLETED, S.FAILED_PROVIDER, S.FAILED_USER, S.DISPUTED],
   [S.COMPLETED]: [],
   [S.CANCELLED]: [],
@@ -67,7 +67,7 @@ export function assertTransition(from, to) {
 // paid. A job that failed because the node vanished did not, so it is refunded
 // in full. Conflating these either defrauds providers or defrauds users.
 export const SETTLEMENT = {
-  [S.COMPLETED]:       'settle_full',
+  [S.COMPLETED]:       'settle_metered',
   [S.FAILED_USER]:     'settle_metered', // bill compute actually consumed
   [S.FAILED_PROVIDER]: 'refund_full',
   [S.EXPIRED]:         'refund_full',    // never charged; release authorization

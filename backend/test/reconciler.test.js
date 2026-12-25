@@ -109,7 +109,7 @@ test('a confirmed reservation (no TTL) is never touched by the sweep', { skip },
 test('an opted-in booking releases its slot once, retries worker delivery, and queues its refund', { skip }, async (t) => {
   process.env.JWT_SECRET ??= 'test secret only for the idle reservation integration test';
   const refunds = [];
-  const gateway = { isConfigured: true, refund: async (...args) => refunds.push(args) };
+  const gateway = { isConfigured: true, refund: async (ref, amount) => refunds.push([ref, amount]) };
   const { app, hub, releaseIdleReservation } = createApp(pool, { paymentGateway: gateway });
   const server = http.createServer(app);
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
@@ -169,7 +169,8 @@ test('an opted-in booking releases its slot once, retries worker delivery, and q
   assert.deepEqual(releaseCalls, [{ nodeId, reservationId: id }]);
   assert.ok(await insertReservation(pool, replacement));
   await processRefundRetries(pool, gateway);
-  assert.deepEqual(refunds, [[paymentRef, 4300]]);
+  // Other suites can have due refunds in this shared test database.
+  assert.deepEqual(refunds.filter(([ref]) => ref === paymentRef), [[paymentRef, 4300]]);
   const settlement = await pool.query(
     "SELECT count(*)::integer AS count FROM ledger_transactions WHERE reservation_id=$1 AND kind='settle'", [id]);
   assert.equal(settlement.rows[0].count, 1);

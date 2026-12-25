@@ -28,6 +28,16 @@ function dashboardWithNoNodes() {
   }
 }
 
+test('the dashboard explains when session earnings become available', async () => {
+  const dashboard = dashboardWithNoNodes()
+  dashboard.earnings.available_paise = 3870
+  api.providerDashboard.mockResolvedValue(dashboard)
+  render(<ProviderDashboard />)
+  expect(await screen.findByText('Available earnings')).toBeVisible()
+  expect(screen.getByText('₹38.70')).toBeVisible()
+  expect(screen.getByText(/Earnings become available when each session ends/)).toBeVisible()
+})
+
 // Regression test for a real bug: the enroll-a-node form used to default
 // GPU model/VRAM/cores/RAM/price to plausible-looking real values ('RTX
 // 4090', 24, 16, 32, 43) instead of empty fields with a placeholder --
