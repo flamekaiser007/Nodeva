@@ -568,7 +568,9 @@ class WorkerLink:
             # worker can run a replacement job in the original slot.
             return
         self._unsent_results[job_id] = payload
-        if payload["status"] != "succeeded":
+        # Keep the local lock for another job until the platform releases it.
+        payload["slot_retained"] = payload["status"] in ("succeeded", "failed", "timed_out", "oom_killed")
+        if not payload["slot_retained"]:
             self.store.release(msg["reservation_id"])
         try:
             await self._send_job_result(self._socket or ws, job_id)

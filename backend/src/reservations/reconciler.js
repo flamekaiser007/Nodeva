@@ -105,7 +105,8 @@ export async function reconcileExpiredMismatches(pool, hub) {
 export async function reconcileTerminalSlots(pool, hub, batchSize = 20) {
   const { rows } = await pool.query(
     `SELECT reservation_id, node_id FROM reservations
-      WHERE status IN ('failed_provider','failed_user','disputed','cancelled')
+      WHERE (status IN ('failed_provider','failed_user','disputed','cancelled')
+             OR (status='completed' AND upper(slot) > now()))
         AND receipt_sig IS NOT NULL AND reconciled_at IS NULL
       ORDER BY updated_at DESC
       LIMIT $1`,

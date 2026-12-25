@@ -34,5 +34,5 @@ export function useJobWindow(reservation, partner) {
     }
     return null
   }
-  return { upcoming, message, submissionError }
+  return { upcoming, ended, message, submissionError }
 }

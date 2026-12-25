@@ -305,6 +305,8 @@ def test_capacity_checked_before_acceptance(link, monkeypatch, daemon, requested
     else:
         assert ws.sent[0]["type"] == "JOB_ACCEPTED"
         assert ws.last()["status"] == "succeeded"
+        assert ws.last()["slot_retained"] is True
+        assert link.store.status_of("r1") == CONFIRMED
         assert captured == [expected]
 
 
@@ -346,6 +348,29 @@ def test_a_rejection_without_a_reason_still_produces_a_usable_message(link):
 
     with pytest.raises(NodeRejected, match="REJECT"):
         run(link._authenticate(NoReasonWs()))
+
+
+def test_failed_workload_keeps_slot_for_a_second_job(link, monkeypatch):
+    import nodeva_worker.link as module
+    monkeypatch.setattr(module, "docker_capacity", lambda: (4, 4096))
+    monkeypatch.setattr(module, "detect_ram_mb", lambda: 8192)
+    monkeypatch.setattr(module, "detect_cpu_cores", lambda: 4)
+    monkeypatch.setattr(module, "run_job", lambda *args: JobResult("failed", 1, "", "error", 1))
+    now = int(time.time() * 1000)
+    link.store.try_lock("r1", now - 100, now + HOUR, 4300)
+    link.store.commit("r1")
+
+    async def exercise():
+        ws = FakeWs()
+        for job_id in ("j1", "j2"):
+            await link._on_job_submit(ws, {"reservation_id": "r1", "job_id": job_id,
+                                           "image": "alpine", "command": ["false"]})
+            assert ws.last()["type"] == "JOB_ACCEPTED"
+            await asyncio.gather(*(asyncio.all_tasks() - {asyncio.current_task()}))
+            assert ws.last()["slot_retained"] is True
+            assert link.store.status_of("r1") == CONFIRMED
+
+    run(exercise())
 
 
 def test_provider_stop_cancels_job_and_replays_until_acknowledged(link, monkeypatch):

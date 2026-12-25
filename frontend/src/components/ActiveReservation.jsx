@@ -24,10 +24,10 @@ const STEP_LABEL = {
 // in order, not an implementation detail hidden behind a spinner.
 export default function ActiveReservation({ reservation, onSettled }) {
   const [status, setStatus] = useState(reservation.status)
-  const { upcoming, message, submissionError } = useJobWindow(reservation)
+  const { upcoming, ended, message, submissionError } = useJobWindow(reservation)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState(null)
-  const [job, setJob] = useState(null)
+  const [job, setJob] = useState(reservation.job ?? null)
   const [cancelMessage, setCancelMessage] = useState(null)
   const [templateId, setTemplateId] = useState('custom')
   const [image, setImage] = useState('alpine:3.20')
@@ -37,7 +37,24 @@ export default function ActiveReservation({ reservation, onSettled }) {
   const canSubmitTemplate = canRunTemplate(templateId, image, command, reservation.gpu_available === true)
   const pollRef = useRef(null)
 
-  useEffect(() => () => clearInterval(pollRef.current), [])
+  useEffect(() => () => {
+    clearInterval(pollRef.current)
+    pollRef.current = null
+  }, [])
+
+  useEffect(() => {
+    if (!ended || status !== 'confirmed' || !onSettled) return
+    let stopped = false
+    async function checkSettlement() {
+      try {
+        const current = await api.getReservation(reservation.reservation_id)
+        if (!stopped && current.status !== 'confirmed') onSettled(reservation.reservation_id)
+      } catch { /* Retry on the next refresh. */ }
+    }
+    checkSettlement()
+    const timer = setInterval(checkSettlement, 3000)
+    return () => { stopped = true; clearInterval(timer) }
+  }, [ended, status, onSettled, reservation.reservation_id])
 
   async function confirm() {
     setBusy(true); setError(null)
@@ -60,10 +77,10 @@ export default function ActiveReservation({ reservation, onSettled }) {
 
   async function cancel() {
     const warning = status === 'running'
-      ? 'Request cancellation of this job? Used compute time may still be charged.'
+      ? 'End this session and stop the running job? NODEVA will charge for compute used and refund the rest.'
       : status === 'held'
       ? 'Cancel this unpaid reservation hold? If a payment was captured during checkout, it will be refunded.'
-      : 'Cancel this reservation? It will be released and the full reservation amount will be refunded under the current cancellation policy.'
+      : 'End this session? NODEVA will charge for compute used and refund the rest.'
     if (!window.confirm(warning)) return
     setBusy(true); setError(null); setCancelMessage(null)
     try {
@@ -71,6 +88,10 @@ export default function ActiveReservation({ reservation, onSettled }) {
       if (result.status === 'cancellation_requested') {
         setJob((current) => ({ ...current, cancel_requested_at: new Date().toISOString() }))
         setCancelMessage('Cancellation requested. NODEVA will retry delivery if the worker is offline.')
+        return
+      }
+      if (result.status === 'completed') {
+        onSettled?.(reservation.reservation_id)
         return
       }
       setStatus('cancelled')
@@ -98,20 +119,25 @@ export default function ActiveReservation({ reservation, onSettled }) {
       })
       setStatus('running')
       setJob({ job_id, status: 'running', gpu_requested: useGpu, gpu_attached: false })
-      pollRef.current = setInterval(async () => {
+      const timer = setInterval(async () => {
         try {
           const j = await api.getJob(job_id)
+          if (pollRef.current !== timer) return
           setJob(j)
           if (j.status !== 'running' && j.status !== 'queued' && j.status !== 'starting') {
+            if (j.reservation_status === 'running') return
             clearInterval(pollRef.current)
-            // The reservation settles server-side as soon as JOB_RESULT
-            // arrives, which can beat this poll tick or lag slightly behind
-            // it; a short delay avoids showing a stale 'running' reservation
-            // status next to an already-terminal job status.
-            setTimeout(() => onSettled?.(reservation.reservation_id), 500)
+            pollRef.current = null
+            if (j.reservation_status === 'confirmed') {
+              setStatus('confirmed')
+              setCancelMessage(null)
+            } else {
+              onSettled?.(reservation.reservation_id)
+            }
           }
         } catch { /* transient poll failure, try again next tick */ }
       }, 1000)
+      pollRef.current = timer
     } catch (e) {
       if (e.message === 'reservation_released_for_inactivity') {
         setStatus('cancelled')
@@ -165,7 +191,7 @@ export default function ActiveReservation({ reservation, onSettled }) {
 
       {status === 'held' && (
         <>
-          <p className="mb-3 text-sm text-neutral-600">NODEVA holds the booking total. If your job finishes early, you get a refund for unused time. A booking with no job still costs the full amount unless you release it.</p>
+          <p className="mb-3 text-sm text-neutral-600">Run multiple jobs during your booking. NODEVA refunds unused time when you end the session or the slot expires. If you never run a job, release the booking before it expires to avoid the full charge.</p>
           <button onClick={confirm} disabled={busy}
             className="rounded bg-emerald-700 px-4 py-2 font-medium text-white hover:bg-emerald-800 disabled:opacity-50">
             {busy ? 'Confirming…' : `Confirm & Pay ₹${(reservation.quoted_paise / 100).toFixed(2)}`}
@@ -181,6 +207,7 @@ export default function ActiveReservation({ reservation, onSettled }) {
             useGpu={useGpu} setUseGpu={setUseGpu} gpuAvailable={reservation.gpu_available === true}
           />
           {message && <p role="status" className="text-sm text-neutral-700">{message}</p>}
+          {job && !message && <p role="status" className="text-sm text-emerald-800">Your session is still active. Run another job or end the session to settle your bill.</p>}
           <button disabled={busy || Boolean(message) || !canSubmitTemplate}
             className="mt-1 rounded bg-neutral-800 px-4 py-2 font-medium text-white hover:bg-neutral-900 disabled:opacity-50">
             {busy ? 'Submitting…' : 'Submit Job'}
@@ -188,10 +215,10 @@ export default function ActiveReservation({ reservation, onSettled }) {
         </form>
       )}
 
-      {((['held', 'confirmed'].includes(status) && !job) || ['starting', 'running'].includes(job?.status)) && (
+      {((!ended && ['held', 'confirmed'].includes(status)) || (status === 'running' && ['starting', 'running'].includes(job?.status))) && (
         <button type="button" onClick={cancel} disabled={busy || Boolean(job?.cancel_requested_at)}
           className="mt-3 rounded border border-rose-300 px-4 py-2 text-sm font-medium text-rose-700 hover:bg-rose-50 disabled:opacity-50">
-          {job?.cancel_requested_at ? 'Cancellation pending' : busy ? 'Cancelling…' : job ? 'Cancel job' : 'Cancel reservation'}
+          {job?.cancel_requested_at ? 'Ending session…' : busy ? 'Please wait…' : status === 'held' ? 'Cancel reservation' : 'End session'}
         </button>
       )}
 

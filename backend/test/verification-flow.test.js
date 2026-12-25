@@ -233,7 +233,7 @@ async function signupBuyer() {
   }));
 }
 
-test('two nodes agreeing settle both reservations normally, in full', { skip }, async () => {
+test('two nodes agreeing keep both sessions available for more jobs', { skip }, async () => {
   const buyer = await signupBuyer();
   const [a, b] = await setUpTwoConfirmedReservations(buyer.token);
   a.worker.scriptResult(null, { status: 'succeeded', exit_code: 0, stdout: 'hello\n', stderr: '' });
@@ -248,8 +248,8 @@ test('two nodes agreeing settle both reservations normally, in full', { skip }, 
   }));
   assert.equal(submitRes.verification_degraded, false);
 
-  assert.equal(await waitForTerminalStatus(a.reservation_id), 'completed');
-  assert.equal(await waitForTerminalStatus(b.reservation_id), 'completed');
+  assert.equal(await waitForTerminalStatus(a.reservation_id), 'confirmed');
+  assert.equal(await waitForTerminalStatus(b.reservation_id), 'confirmed');
 });
 
 test('two nodes disagreeing dispute BOTH reservations and refund in full', { skip }, async () => {
@@ -369,6 +369,6 @@ test('a sibling submission failure degrades gracefully -- the first job still se
   assert.equal(submitRes.verification_degraded, true);
   assert.equal(submitRes.sibling_job_id, null);
 
-  assert.equal(await waitForTerminalStatus(a.reservation_id), 'completed',
-    'the solo job must still settle normally, not hang forever');
+  assert.equal(await waitForTerminalStatus(a.reservation_id), 'confirmed',
+    'the solo job must return the session to confirmed');
 });

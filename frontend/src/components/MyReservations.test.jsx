@@ -4,7 +4,7 @@ import { api } from '../api'
 import MyReservations from './MyReservations'
 
 vi.mock('../api', () => ({
-  api: { myReservations: vi.fn(), getReservation: vi.fn(), cancelReservation: vi.fn(), setIdleRelease: vi.fn() },
+  api: { myReservations: vi.fn(), getReservation: vi.fn(), getJob: vi.fn(), cancelReservation: vi.fn(), setIdleRelease: vi.fn() },
 }))
 
 const running = {
@@ -70,10 +70,13 @@ test('retirement shows the full refund and distinguishes pending from issued', a
 
 test('a completed job shows the actual charge and refund for unused time', async () => {
   api.myReservations.mockResolvedValue({ reservations: [{ ...running, status: 'completed',
-    job_status: 'succeeded', refunded_paise: 2100, refund_payment_status: 'refunded' }] })
+    job_status: 'succeeded', session_ended_at: '2035-01-01T12:30:00Z',
+    refunded_paise: 2100, refund_payment_status: 'refunded' }] })
   render(<MyReservations defaultOpen />)
   fireEvent.click(await screen.findByRole('button', { name: /^History/ }))
   expect(await screen.findByText('Charged ₹21.00 for compute time. Refund issued for ₹21.00.')).toBeVisible()
+  expect(screen.getByText('Scheduled end')).toBeVisible()
+  expect(screen.getByText(/Session ended early/)).toBeVisible()
 })
 
 test('shows status and actions on the card and expands GPU and job details on demand', async () => {
@@ -88,7 +91,7 @@ test('shows status and actions on the card and expands GPU and job details on de
   expect(screen.getByText('In progress')).toBeInTheDocument()
   expect(screen.getByText('Running')).toBeInTheDocument()
   expect(screen.getByText('₹42.00')).toBeInTheDocument()
-  expect(screen.getByRole('button', { name: 'Cancel job' })).toBeEnabled()
+  expect(screen.getByRole('button', { name: 'End session' })).toBeEnabled()
 
   fireEvent.click(screen.getByRole('button', { name: 'View job and GPU details' }))
   expect(await screen.findByText('512 MiB')).toBeInTheDocument()
@@ -124,11 +127,31 @@ test('puts active bookings first and shows logs in history', async () => {
   expect(screen.queryByRole('heading', { name: 'RTX 3090' })).toBeNull()
   fireEvent.click(screen.getByRole('button', { name: /History 1/ }))
   expect(screen.getByRole('heading', { name: 'RTX 3090' })).toBeInTheDocument()
-  expect(screen.queryByRole('button', { name: 'Cancel job' })).toBeNull()
+  expect(screen.queryByRole('button', { name: 'End session' })).toBeNull()
   fireEvent.click(screen.getByRole('button', { name: 'View job and GPU details' }))
   expect(await screen.findByText('Job logs')).toBeInTheDocument()
   expect(screen.getByText('Render finished')).toBeInTheDocument()
   expect(screen.getByText('Test warning')).toBeInTheDocument()
+})
+
+test('a successful job stays in Active and can be followed by another job', async () => {
+  const booked = { ...running, status: 'confirmed', job_status: 'succeeded' }
+  api.myReservations.mockResolvedValue({ reservations: [booked] })
+  const job = { job_id: 'second', status: 'succeeded', stdout: 'second output' }
+  const earlier = { ...job, job_id: 'first', stdout: 'first output' }
+  api.getReservation.mockResolvedValue({ ...booked, job, jobs: [job, earlier] })
+  api.getJob.mockResolvedValue(earlier)
+  const openBooking = vi.fn()
+  render(<MyReservations defaultOpen onOpenBooking={openBooking} />)
+  fireEvent.click(await screen.findByRole('button', { name: 'Run another job' }))
+  expect(openBooking).toHaveBeenCalledWith(booked)
+  expect(screen.getByRole('button', { name: 'Active 1' })).toBeVisible()
+  expect(screen.getByRole('button', { name: 'History 0' })).toBeVisible()
+  expect(screen.getByRole('button', { name: 'End session' })).toBeEnabled()
+  fireEvent.click(screen.getByRole('button', { name: 'View job and GPU details' }))
+  expect(await screen.findByText('second output')).toBeInTheDocument()
+  fireEvent.change(screen.getByRole('combobox', { name: 'Job' }), { target: { value: 'first' } })
+  expect(await screen.findByText('first output')).toBeInTheDocument()
 })
 
 test('can reopen a confirmed booking for job setup', async () => {

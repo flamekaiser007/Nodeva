@@ -64,9 +64,10 @@ export default function VerifiedPairReservation({ pair, onSettled }) {
   // paths can't drift into different polling logic.
   function pollJob(jobId, resAId, resBId) {
     clearInterval(pollRef.current)
-    pollRef.current = setInterval(async () => {
+    const timer = setInterval(async () => {
       try {
         const j = await api.getJob(jobId)
+        if (pollRef.current !== timer) return
         setJob(j)
         const jobDone = !['running', 'queued', 'starting'].includes(j.status)
         // A job's own status is one node's individual outcome, not the
@@ -78,16 +79,21 @@ export default function VerifiedPairReservation({ pair, onSettled }) {
         // as terminal, so keep polling both reservations until neither is
         // still 'running'.
         const [ra, rb] = await Promise.all([api.getReservation(resAId), api.getReservation(resBId)])
+        if (pollRef.current !== timer) return
         setPrimaryJob(ra.job)
         setPeerJob(rb.job)
         if (!jobDone || ra.status === 'running' || rb.status === 'running') return
         clearInterval(pollRef.current)
+        pollRef.current = null
         setFinalA(ra.status); setFinalB(rb.status)
         setA((r) => ({ ...r, status: ra.status }))
         setB((r) => ({ ...r, status: rb.status }))
-        if (ra.status !== 'disputed') setTimeout(() => onSettled?.(), 500)
+        if (ra.status !== 'disputed' && ra.status !== 'confirmed' && rb.status !== 'confirmed') {
+          setTimeout(() => onSettled?.(), 500)
+        }
       } catch { /* transient poll failure, try again next tick */ }
     }, 1000)
+    pollRef.current = timer
   }
 
   // `pair` is a snapshot from the moment both reservations were booked. If
@@ -154,13 +160,15 @@ export default function VerifiedPairReservation({ pair, onSettled }) {
     const setNotice = which === 'a' ? setCancelNoticeA : setCancelNoticeB
     const warning = res.status === 'held'
       ? `Cancel the unpaid ${which === 'a' ? 'Node A' : 'Node B'} reservation hold? Any payment captured during checkout will be refunded.`
-      : `Cancel the ${which === 'a' ? 'Node A' : 'Node B'} reservation? Its full amount will be refunded under the current cancellation policy.`
+      : `End the ${which === 'a' ? 'Node A' : 'Node B'} session? NODEVA will charge for compute used and refund the rest.`
     if (!window.confirm(warning)) return
     setBusy(true); setErr(null); setNotice(null)
     try {
       const result = await api.cancelReservation(res.reservation_id)
-      setRes((r) => ({ ...r, status: 'cancelled' }))
-      setNotice(result.refund_status === 'refunded' ? 'Refund issued.'
+      setRes((r) => ({ ...r, status: result.status }))
+      if (result.status === 'completed' && (which === 'a' ? b : a).status !== 'confirmed') onSettled?.()
+      setNotice(result.status === 'completed' ? 'Session ended. See History for the final charge and refund.'
+        : result.refund_status === 'refunded' ? 'Refund issued.'
         : result.refund_status === 'queued_for_retry' ? 'Refund queued for retry.'
           : result.refund_status === 'processing' ? 'Refund processing.'
             : 'No external payment was captured.')
@@ -197,6 +205,7 @@ export default function VerifiedPairReservation({ pair, onSettled }) {
       })
       setA((r) => ({ ...r, status: 'running' }))
       setB((r) => ({ ...r, status: 'running' }))
+      setFinalA(null); setFinalB(null)
       setJob({ job_id, status: 'running' })
       setPrimaryJob({ job_id, status: 'running', gpu_requested: useGpu })
       pollJob(job_id, a.reservation_id, b.reservation_id)
@@ -218,9 +227,9 @@ export default function VerifiedPairReservation({ pair, onSettled }) {
 
       <div className="mb-4 grid gap-3 sm:grid-cols-2">
         <NodeCard label="Node A" res={a} busy={busyA} cancelBusy={cancelBusyA} error={errorA}
-          notice={cancelNoticeA} onConfirm={() => confirmOne('a')} onCancel={() => cancelOne('a')} canCancel={!job} />
+          notice={cancelNoticeA} onConfirm={() => confirmOne('a')} onCancel={() => cancelOne('a')} canCancel={!job || Boolean(finalA)} />
         <NodeCard label="Node B" res={b} busy={busyB} cancelBusy={cancelBusyB} error={errorB}
-          notice={cancelNoticeB} onConfirm={() => confirmOne('b')} onCancel={() => cancelOne('b')} canCancel={!job} />
+          notice={cancelNoticeB} onConfirm={() => confirmOne('b')} onCancel={() => cancelOne('b')} canCancel={!job || Boolean(finalB)} />
       </div>
 
       {hydrating && (
@@ -233,7 +242,7 @@ export default function VerifiedPairReservation({ pair, onSettled }) {
         </p>
       )}
 
-      {bothConfirmed && !job && (
+      {bothConfirmed && (!job || finalA) && (
         <form onSubmit={submitJob} className="grid gap-2">
           <JobTemplatePicker
             templateId={templateId} setTemplateId={setTemplateId}
@@ -269,7 +278,7 @@ export default function VerifiedPairReservation({ pair, onSettled }) {
               {submitError && <p role="alert" className="mt-1 text-rose-700">{submitError}</p>}
             </div>
           )}
-          {!finalA && <div className="text-neutral-500">Waiting for both nodes to finish and settle…</div>}
+          {!finalA && <div className="text-neutral-500">Waiting for both nodes to finish…</div>}
           {finalA && !disputed && (
             <div className="text-neutral-600">
               Node A: {STEP_LABEL[finalA] ?? finalA} · Node B: {STEP_LABEL[finalB] ?? finalB}
@@ -311,7 +320,7 @@ function NodeCard({ label, res, busy, cancelBusy, error, notice, onConfirm, onCa
       {['held', 'confirmed'].includes(res.status) && canCancel && (
         <button type="button" onClick={onCancel} disabled={cancelBusy}
           className="w-full rounded border border-rose-300 px-2 py-1.5 text-xs font-medium text-rose-700 hover:bg-rose-50 disabled:opacity-50">
-          {cancelBusy ? 'Cancelling…' : 'Cancel reservation'}
+          {cancelBusy ? 'Please wait…' : res.status === 'held' ? 'Cancel reservation' : 'End session'}
         </button>
       )}
     </div>

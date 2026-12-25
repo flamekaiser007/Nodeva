@@ -326,7 +326,7 @@ function Marketplace({ showSignOut, shareRequested, session, setSession, onAuth,
     setError(null)
     try {
       const details = await api.getReservation(booking.reservation_id)
-      if (!['held', 'confirmed'].includes(details.status) || details.job) {
+      if (!['held', 'confirmed'].includes(details.status)) {
         setError('This booking has changed. Refresh My Reservations to see its current status.')
         return
       }

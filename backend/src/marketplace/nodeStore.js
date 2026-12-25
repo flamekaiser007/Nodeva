@@ -21,7 +21,7 @@ async function busySlotsByNode(pool, nodeIds, from) {
     `SELECT node_id, lower(slot) AS starts_at, upper(slot) AS ends_at
        FROM reservations
       WHERE node_id = ANY($1::uuid[])
-        AND status IN ('held','confirmed','running','completed')
+        AND status IN ('held','confirmed','running')
         AND upper(slot) >= $2`,
     [nodeIds, from]);
 

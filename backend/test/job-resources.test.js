@@ -216,10 +216,12 @@ async function submitJob(buyer, reservationId, partnerId, useGpu = false) {
 }
 
 for (const scenario of [
-  { name: 'early', seconds: 1800, refund: 2150, provider: 1935 },
+  { name: 'early', seconds: 900, refund: 2150, provider: 1935 },
+  { name: 'at expiry', seconds: 900, refund: 2150, provider: 1935 },
+  { name: 'during a job', seconds: 900, refund: 2150, provider: 1935 },
   { name: 'on time', seconds: 3600, refund: 0, provider: 3870 },
 ]) {
-  test(`a job ending ${scenario.name} settles both shares automatically`, { skip }, async (t) => {
+  test(`a session ending ${scenario.name} settles both shares once`, { skip }, async (t) => {
     const { buyer, worker, providerAuth, reservation_id } = await setUpConfirmedReservation({ cpuCores: 4, ramMb: 8192 });
     const paymentRef = `pay_${crypto.randomUUID()}`;
     await pool.query("UPDATE payments SET gateway='razorpay', gateway_ref=$2 WHERE reservation_id=$1", [reservation_id, paymentRef]);
@@ -230,17 +232,57 @@ for (const scenario of [
     const earnings = async () => (await json(await fetch(`${base}/providers/me/dashboard`,
       { headers: authed(providerAuth.token) }))).earnings;
     assert.equal((await earnings()).available_paise, 0);
-    assert.equal((await submitJob(buyer, reservation_id)).status, 202);
+    const booking = async () => (await json(await fetch(`${base}/reservations`, { headers: authed(buyer.token) })))
+      .reservations.find(r => r.reservation_id === reservation_id);
+    if (scenario.name !== 'on time') {
+      assert.equal((await submitJob(buyer, reservation_id)).status, 202);
+      const first = { type: TYPE.JOB_RESULT, job_id: worker.jobSubmit.job_id, status: 'succeeded', duration_seconds: 900 };
+      worker.sock.receive(first);
+      for (let i = 0; i < 40 && (await booking()).status !== 'confirmed'; i++) {
+        await new Promise(resolve => setTimeout(resolve, 25));
+      }
+      assert.equal((await booking()).status, 'confirmed');
+      assert.equal((await booking()).refunded_paise, null);
+      assert.equal((await earnings()).available_paise, 0);
+      assert.deepEqual(refunds, []);
+      assert.equal((await submitJob(buyer, reservation_id)).status, 202);
+      assert.notEqual(worker.jobSubmit.job_id, first.job_id);
+      worker.sock.receive(first);
+      assert.equal((await submitJob(buyer, reservation_id)).status, 409);
+    } else {
+      assert.equal((await submitJob(buyer, reservation_id)).status, 202);
+    }
     if (scenario.name === 'on time') {
       await pool.query("UPDATE reservations SET slot=tstzrange(now()-interval '1 hour', now()) WHERE reservation_id=$1", [reservation_id]);
     }
+    const stopping = scenario.name === 'during a job';
+    if (stopping) {
+      const response = await fetch(`${base}/reservations/${reservation_id}/cancel`, { method: 'POST', headers: authed(buyer.token) });
+      assert.equal(response.status, 202);
+      assert.equal(worker.cancelledJob, worker.jobSubmit.job_id);
+      assert.deepEqual(refunds, []);
+    }
     const result = { type: TYPE.JOB_RESULT, job_id: worker.jobSubmit.job_id,
-      status: 'succeeded', duration_seconds: scenario.seconds };
+      status: stopping ? 'cancelled' : 'succeeded', duration_seconds: scenario.seconds };
     worker.sock.receive(result);
     worker.sock.receive(result);
 
-    const booking = async () => (await json(await fetch(`${base}/reservations`, { headers: authed(buyer.token) })))
-      .reservations.find(r => r.reservation_id === reservation_id);
+    if (scenario.name !== 'on time' && !stopping) {
+      for (let i = 0; i < 40 && (await booking()).status !== 'confirmed'; i++) {
+        await new Promise(resolve => setTimeout(resolve, 25));
+      }
+      assert.equal((await booking()).status, 'confirmed');
+      assert.equal((await earnings()).available_paise, 0);
+      assert.deepEqual(refunds, []);
+      if (scenario.name === 'early') {
+        const end = () => fetch(`${base}/reservations/${reservation_id}/cancel`, { method: 'POST', headers: authed(buyer.token) });
+        const results = await Promise.all([end(), end()]);
+        assert.deepEqual(results.map(r => r.status).sort(), [200, 409]);
+      } else {
+        await pool.query("UPDATE reservations SET slot=tstzrange(now()-interval '1 hour', now()) WHERE reservation_id=$1", [reservation_id]);
+        await Promise.all([closeEndedBookings(), closeEndedBookings()]);
+      }
+    }
     const expectedStatus = scenario.refund > 0 ? 'refunded' : 'captured';
     for (let i = 0; i < 40; i++) {
       const snapshot = await booking();
@@ -249,9 +291,17 @@ for (const scenario of [
     }
     const snapshot = await booking();
     assert.equal(snapshot.status, 'completed');
+    assert.ok(Date.parse(snapshot.job_completed_at));
+    const details = await json(await fetch(`${base}/reservations/${reservation_id}`, { headers: authed(buyer.token) }));
+    assert.equal(details.jobs.length, scenario.name === 'on time' ? 1 : 2);
+    assert.equal(details.job.job_id, result.job_id);
     assert.equal(snapshot.refunded_paise, scenario.refund);
     assert.equal(snapshot.refund_payment_status, expectedStatus);
-    if (scenario.name === 'early') assert.ok(Date.parse(snapshot.ends_at) > Date.now());
+    if (scenario.name === 'early') {
+      assert.ok(Date.parse(snapshot.ends_at) > Date.now());
+      const { nodes } = await json(await fetch(`${base}/nodes`));
+      assert.ok(nodes.some(node => node.id === worker.nodeId && node.availability.length > 0));
+    }
     assert.equal((await earnings()).available_paise, scenario.provider);
     assert.equal((await earnings()).pending_paise, 0);
     await processRefundRetries(pool, gateway, reservation_id);
@@ -463,7 +513,7 @@ test('a verification peer can settle after the interrupted worker reconnects', {
   await b.worker.connect(hub);
   await reconcileInterruptedJobs();
   assert.equal(await status(b.reservation_id), 'confirmed');
-  assert.equal(await status(a.reservation_id), 'completed');
+  assert.equal(await status(a.reservation_id), 'confirmed');
 });
 
 test('a verified cancellation is queued for an offline worker and settles both reservations', { skip }, async () => {

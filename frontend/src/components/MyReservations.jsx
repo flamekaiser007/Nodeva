@@ -67,10 +67,10 @@ export default function MyReservations({ defaultOpen = false, onBrowse, onOpenBo
     const message = reservation.status === 'running'
       ? reservation.verification_group_id
         ? 'Request cancellation of all active jobs in this verification group? Used compute time may still be charged.'
-        : 'Request cancellation of this running job? Used compute time may still be charged.'
+        : 'End this session and stop the running job? NODEVA will charge for compute used and refund the rest.'
       : reservation.status === 'held'
       ? 'Cancel this unpaid reservation hold?'
-      : 'Cancel this reservation? The current policy refunds the full reservation amount.'
+      : 'End this session? NODEVA will charge for compute used and refund the rest.'
     if (!window.confirm(message)) return
     setBusyId(reservation.reservation_id)
     setError(null)
@@ -88,7 +88,8 @@ export default function MyReservations({ defaultOpen = false, onBrowse, onOpenBo
         return
       }
       const amount = `₹${((result.refunded_paise ?? 0) / 100).toFixed(2)}`
-      setNotice(result.refund_status === 'refunded'
+      setNotice(result.status === 'completed' ? 'Session ended. See History for the final charge and refund.'
+        : result.refund_status === 'refunded'
         ? `Reservation cancelled. ${amount} refunded.`
         : result.refund_status === 'queued_for_retry'
           ? `Reservation cancelled. The ${amount} refund is queued for retry.`
@@ -234,13 +235,15 @@ function Chevron({ open }) {
 function ReservationCard({ reservation, busyId, expanded, snapshot, loading, onToggle, onCancel, onIdleRelease, onHide, onOpen }) {
   const { status, job_status: jobStatus, reservation_id: id, verification_group_id: verification } = reservation
   const pending = status === 'running' && Boolean(reservation.cancel_requested_at)
-  const canCancelBooking = ['held', 'confirmed'].includes(status) && !reservation.has_job
+  const finishedEarly = status === 'completed' && Date.parse(reservation.session_ended_at) < Date.parse(reservation.ends_at)
+  const canCancelBooking = status === 'held' || (status === 'confirmed' && !(Date.parse(reservation.ends_at) <= Date.now()))
   const canCancelJob = status === 'running' && !reservation.provider_stopped && (verification || ['starting', 'running'].includes(jobStatus))
   const canCancel = canCancelBooking || canCancelJob
   const statusLabel = reservation.listing_retired_at ? 'Listing retired'
     : reservation.retirement_deadline && isActive(reservation) ? 'Waiting for provider'
     : reservation.idle_released_at ? 'Released for inactivity'
-    : pending ? 'Cancellation pending' : bookingLabels[status] ?? status.replaceAll('_', ' ')
+    : pending ? 'Cancellation pending' : status === 'confirmed' && reservation.has_job ? 'Active'
+      : bookingLabels[status] ?? status.replaceAll('_', ' ')
   const idleDeadline = Date.parse(reservation.idle_release_deadline)
   const canScheduleRelease = status === 'confirmed' && !reservation.has_job && !reservation.provider_stopped &&
     (reservation.idle_release_at || (idleDeadline > Date.now() && idleDeadline < Date.parse(reservation.ends_at)))
@@ -258,7 +261,7 @@ function ReservationCard({ reservation, busyId, expanded, snapshot, loading, onT
   const fullRefund = refundPaise === reservation.quoted_paise
   const buttonLabel = pending ? 'Cancellation requested'
     : busyId === id ? 'Cancelling…'
-      : canCancelJob ? (verification ? 'Cancel verified jobs' : 'Cancel job') : 'Cancel reservation'
+      : canCancelJob && verification ? 'Cancel verified jobs' : status === 'held' ? 'Cancel reservation' : 'End session'
 
   return (
     <li className="workspace-card overflow-hidden rounded-xl border border-[#dbe5df] bg-white shadow-sm">
@@ -271,7 +274,7 @@ function ReservationCard({ reservation, busyId, expanded, snapshot, loading, onT
         </div>
         <dl className="mt-3 grid grid-cols-2 gap-x-4 gap-y-3 rounded-xl bg-[#f0f5ef] px-3 py-3 text-sm sm:grid-cols-4">
           <div><dt className="text-xs text-neutral-500">Starts</dt><dd className="mt-0.5 text-neutral-800">{formatDate(reservation.starts_at)}</dd></div>
-          <div><dt className="text-xs text-neutral-500">Ends</dt><dd className="mt-0.5 text-neutral-800">{formatDate(reservation.ends_at)}</dd></div>
+          <div><dt className="text-xs text-neutral-500">{isActive(reservation) ? 'Ends' : 'Scheduled end'}</dt><dd className="mt-0.5 text-neutral-800">{formatDate(reservation.ends_at)}</dd></div>
           <div><dt className="text-xs text-neutral-500">Job status</dt><dd className="mt-0.5 font-medium text-neutral-800">{jobLabel}</dd></div>
           <div><dt className="text-xs text-neutral-500">Quoted total</dt><dd className="mt-0.5 font-medium tabular-nums text-neutral-800">{quoted}</dd></div>
         </dl>
@@ -283,7 +286,7 @@ function ReservationCard({ reservation, busyId, expanded, snapshot, loading, onT
           {onOpen && canCancelBooking && !pending && (
             <button type="button" onClick={onOpen} disabled={busyId !== null}
               className="rounded-md bg-[#123b32] px-3 py-1.5 text-sm font-medium text-white disabled:opacity-50">
-              {status === 'held' ? 'Continue checkout' : 'Open job setup'}
+              {status === 'held' ? 'Continue checkout' : reservation.has_job ? 'Run another job' : 'Open job setup'}
             </button>
           )}
           {canCancel && (
@@ -304,7 +307,15 @@ function ReservationCard({ reservation, busyId, expanded, snapshot, loading, onT
         {reservation.provider_stopped && status === 'confirmed' && !reservation.retirement_deadline && (
           <p className="mt-2 text-sm text-neutral-700">The worker reconnected. You can submit a new job during your original booking.</p>
         )}
-        {status === 'completed' && reservation.refunded_paise > 0 && (
+        {status === 'confirmed' && reservation.has_job && (
+          <p className="mt-2 text-sm text-neutral-700">Your session is active. Unused time is refunded when you end the session or the slot expires.</p>
+        )}
+        {finishedEarly && (
+          <p className="mt-2 text-sm text-neutral-700">
+            Session ended early at {formatDate(reservation.session_ended_at)}.
+          </p>
+        )}
+        {['completed', 'failed_user'].includes(status) && reservation.refunded_paise > 0 && (
           <p className="mt-2 text-sm text-neutral-700">
             Charged ₹{((reservation.quoted_paise - refundPaise) / 100).toFixed(2)} for compute time.{' '}
             {reservation.refund_payment_status === 'refunded' ? `Refund issued for ${refund}.`
@@ -348,7 +359,21 @@ function ReservationCard({ reservation, busyId, expanded, snapshot, loading, onT
 }
 
 function ReservationDetails({ reservation }) {
-  const job = reservation.job
+  const [previous, setPrevious] = useState(null)
+  const [error, setError] = useState(null)
+  const job = previous ?? reservation.job
+  async function selectJob(id) {
+    setError(null)
+    if (id === reservation.job?.job_id) {
+      setPrevious(null)
+      return
+    }
+    try {
+      setPrevious(await api.getJob(id))
+    } catch (failure) {
+      setError(failure.message)
+    }
+  }
   const rows = [
     ['Reservation ID', reservation.reservation_id],
     ['Node ID', reservation.node_id],
@@ -356,6 +381,21 @@ function ReservationDetails({ reservation }) {
   ]
   return (
     <div className="space-y-3">
+      {reservation.jobs?.length > 1 && (
+        <label className="flex flex-wrap items-center gap-2 text-sm font-medium">
+          Job
+          <select className="max-w-full rounded border border-neutral-300 bg-white p-2"
+            value={job?.job_id ?? ''} onChange={(event) => selectJob(event.target.value)}>
+            {!reservation.job && <option value="" disabled>Choose a job</option>}
+            {reservation.jobs.map((item, index) => (
+              <option key={item.job_id} value={item.job_id}>
+                {reservation.jobs.length - index} · {formatDate(item.created_at)} · {jobLabels[item.status]}
+              </option>
+            ))}
+          </select>
+        </label>
+      )}
+      {error && <p role="alert" className="text-sm text-red-700">{error}</p>}
       <div>
         <h4 className="text-sm font-semibold text-neutral-900">GPU details</h4>
         <JobGpuDetails job={job} reservedGpu={reservation.reserved_gpu_model} />

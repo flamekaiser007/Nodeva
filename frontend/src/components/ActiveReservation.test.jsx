@@ -72,9 +72,9 @@ describe('job polling', () => {
     expect(api.submitJob).not.toHaveBeenCalled()
   })
 
-  test('a terminal job status stops polling and calls onSettled after the debounce', async () => {
+  test('a successful job keeps the form open for a second job until the session ends', async () => {
     api.submitJob.mockResolvedValue({ job_id: 'job-1' })
-    api.getJob.mockResolvedValue({ job_id: 'job-1', status: 'succeeded', stdout: 'hi\n' })
+    api.getJob.mockResolvedValue({ job_id: 'job-1', status: 'succeeded', reservation_status: 'confirmed', stdout: 'hi\n' })
     const onSettled = vi.fn()
 
     render(<ActiveReservation reservation={reservation({ status: 'confirmed' })} onSettled={onSettled} />)
@@ -82,9 +82,15 @@ describe('job polling', () => {
 
     await act(async () => { await vi.advanceTimersByTimeAsync(1000) })
     expect(screen.getByText(/^hi$/)).toBeInTheDocument()
-    expect(onSettled).not.toHaveBeenCalled() // the 500ms debounce hasn't elapsed yet
+    expect(onSettled).not.toHaveBeenCalled()
+    expect(screen.getByRole('button', { name: 'End session' })).toBeEnabled()
+    expect(screen.getByRole('button', { name: /submit job/i })).toBeEnabled()
+    api.submitJob.mockResolvedValue({ job_id: 'job-2' })
+    api.getJob.mockResolvedValue({ job_id: 'job-2', status: 'succeeded', reservation_status: 'completed' })
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: /submit job/i })) })
+    expect(api.submitJob).toHaveBeenCalledTimes(2)
 
-    await act(async () => { await vi.advanceTimersByTimeAsync(500) })
+    await act(async () => { await vi.advanceTimersByTimeAsync(1000) })
     expect(onSettled).toHaveBeenCalledWith('res-1')
 
     // Polling must actually have stopped -- getJob call count shouldn't
