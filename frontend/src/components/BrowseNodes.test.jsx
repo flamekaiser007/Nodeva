@@ -84,17 +84,19 @@ test('a machine with several windows offers each one separately', async () => {
   expect(await screen.findAllByRole('button', { name: /rent this window/i })).toHaveLength(2)
 })
 
-test('three calendar days offer three independent bookings with the original boundaries', async () => {
-  const start = new Date(2030, 0, 1, 9).getTime()
-  const dayTwo = new Date(2030, 0, 2).getTime()
-  const dayThree = new Date(2030, 0, 3).getTime()
-  const end = new Date(2030, 0, 3, 18).getTime()
+test('bookings run for 24 hours from the first available time and stop at the provider’s end time', async () => {
+  const start = new Date(2026, 11, 25, 10, 1).getTime()
+  const dayTwo = new Date(2026, 11, 26, 10, 1).getTime()
+  const dayThree = new Date(2026, 11, 27, 10, 1).getTime()
+  const end = new Date(2026, 11, 28, 10, 0).getTime()
   const n = node({ availability: [{ start, end }] })
   const onReserve = vi.fn()
   api.listNodes.mockResolvedValue({ nodes: [n] })
   render(<BrowseNodes onReserve={onReserve} reservingId={null} />)
   const buttons = await screen.findAllByRole('button', { name: /rent this window/i })
   expect(buttons).toHaveLength(3)
+  expect(screen.getAllByText('(24h)')).toHaveLength(2)
+  expect(screen.getByText('(23h 59 min)')).toBeVisible()
   for (const button of buttons) await userEvent.click(button)
   expect(onReserve.mock.calls.map(([, slot]) => slot)).toEqual([
     { start, end: dayTwo },

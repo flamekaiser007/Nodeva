@@ -1,5 +1,4 @@
 import { formatMemory } from '../lib/resources'
-import { nextLocalDayStart } from '../lib/datetime'
 import { useEffect, useState } from 'react'
 import { api } from '../api'
 import BookableCalendar from './BookableCalendar'
@@ -54,12 +53,14 @@ function formatWindow(ms) {
   })
 }
 
+const BOOKING_DAY_MS = 24 * 60 * 60 * 1000
+
 function dailySlots(windows) {
   const slots = []
   for (const window of windows) {
     let start = window.start
     while (start < window.end) {
-      const end = Math.min(nextLocalDayStart(start), window.end)
+      const end = Math.min(start + BOOKING_DAY_MS, window.end)
       slots.push({ start, end })
       start = end
     }
