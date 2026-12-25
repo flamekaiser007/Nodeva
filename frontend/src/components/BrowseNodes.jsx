@@ -249,7 +249,8 @@ export default function BrowseNodes({ onReserve, reservingId }) {
                 </div>
               </div>
 
-              <div className="mt-3 border-t border-neutral-100 pt-3">
+              <details open className="provider-disclosure mt-3 border-t border-neutral-100">
+                <summary className="py-3 text-sm font-semibold text-[#153c32]">Availability &amp; booking</summary>
                 <BookableCalendar availability={n.availability} />
                 <div className="text-xs font-medium uppercase tracking-wide text-neutral-400">
                   Book a free window
@@ -260,7 +261,7 @@ export default function BrowseNodes({ onReserve, reservingId }) {
                       reservingId={reservingId} onReserve={reserveWindow} />
                   ))}
                 </div>
-              </div>
+              </details>
             </div>
           ))}
         </div>
