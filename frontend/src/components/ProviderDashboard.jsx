@@ -18,7 +18,7 @@ const terminalSetups = [
   {
     platform: 'Windows',
     shell: 'PowerShell',
-    dockerHelp: 'Open the installer and select the WSL 2 backend if prompted. Start Docker Desktop in Linux containers mode. If Windows asks you to enable WSL 2, see the help below.',
+    dockerHelp: 'Open the installer and select the WSL 2 backend if prompted. If Windows asks you to enable WSL 2, see the help below.',
     dockerInstallers: [
       { label: 'Windows x64 (.exe)', url: 'https://desktop.docker.com/win/main/amd64/Docker%20Desktop%20Installer.exe' },
       { label: 'Windows Arm (.exe, Early Access)', url: 'https://desktop.docker.com/win/main/arm64/Docker%20Desktop%20Installer.exe' },
@@ -32,7 +32,7 @@ const terminalSetups = [
   {
     platform: 'Linux',
     shell: 'Bash',
-    dockerHelp: 'Download the Docker Desktop package for your x86-64 distribution. Follow Docker’s setup guide, then open Docker Desktop. You can also use an existing Docker Engine installation.',
+    dockerHelp: 'Download the Docker Desktop package for your x86-64 distribution and follow Docker’s setup guide. You can also use an existing Docker Engine installation.',
     dockerInstallers: [
       { label: 'Ubuntu / Debian (.deb)', url: 'https://desktop.docker.com/linux/main/amd64/docker-desktop-amd64.deb' },
       { label: 'Fedora (.rpm)', url: 'https://desktop.docker.com/linux/main/amd64/docker-desktop-x86_64.rpm' },
@@ -1113,7 +1113,7 @@ function TerminalSetup({ setup }) {
       <ol className="mt-3 list-decimal space-y-4 pl-5 marker:font-semibold">
         <li className="space-y-2">
           <h3 className="font-semibold">Install Docker Desktop</h3>
-          <p>{dockerHelp} If Docker is already running, go to step 2.</p>
+          <p>{dockerHelp} If you already installed Docker, go to step 2.</p>
           <DockerInstallerLinks installers={dockerInstallers} />
           {windows && <details className="provider-disclosure rounded-lg border border-[#dbe5df] p-3">
             <summary className="font-semibold">Enable WSL 2 if needed</summary>
@@ -1122,8 +1122,14 @@ function TerminalSetup({ setup }) {
           {!windows && <a href="https://docs.docker.com/desktop/setup/install/linux/" className="inline-block font-medium underline">Docker Desktop setup guide for Linux</a>}
         </li>
         <li className="space-y-2">
-          <h3 className="font-semibold">Check Docker is ready</h3>
-          <p>{windows ? 'Reopen PowerShell after installation. Continue when the command prints linux and a server version.' : 'Continue when Docker shows a Server Version without an error.'}</p>
+          <h3 className="font-semibold">Start Docker and check it’s ready</h3>
+          {windows ? (
+            <p>Open the <strong>Start menu</strong>, search for <strong>Docker Desktop</strong> and open it. Use Linux containers. If the Docker tray menu offers <strong>Switch to Linux containers</strong>, select it.</p>
+          ) : (
+            <p>Open your <strong>Applications menu</strong> and launch <strong>Docker Desktop</strong>. If you use Docker Engine instead, start it in Terminal with <code>sudo systemctl start docker</code> on a system that uses systemd.</p>
+          )}
+          <p>For Docker Desktop, complete any setup prompts and wait until the engine is running. Keep Docker running while you share your machine.</p>
+          <p>{windows ? 'Open a new PowerShell window and run the command below. Continue when it prints linux and a version number.' : 'Run the command below in Terminal. Continue when you see Server Version without an error.'} If Docker is still starting, wait a moment and try again.</p>
           <CommandSnippet command={dockerCheck} copyLabel={`Copy ${platform} Docker check command`} />
           {!windows && <details className="provider-disclosure rounded-lg border border-[#dbe5df] p-3">
             <summary className="font-semibold">Docker socket permission denied</summary>
