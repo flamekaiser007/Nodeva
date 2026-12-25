@@ -1,5 +1,5 @@
 import MachineReadiness from './MachineReadiness'
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useId, useRef, useState } from 'react'
 import { formatMemory } from '../lib/resources'
 import { api, workerWsUrl } from '../api'
 import { nextLocalDayStart, toDatetimeLocalValue } from '../lib/datetime'
@@ -481,6 +481,31 @@ function NodeCard({ node, onRefresh, onSchedule }) {
   )
 }
 
+function RamHeading({ saved }) {
+  const [open, setOpen] = useState(false)
+  const helpId = useId()
+  const Heading = saved == null ? 'h3' : 'h4'
+  return (
+    <div>
+      <div className="flex items-center gap-1 text-[#153c32]">
+        <Heading className="font-semibold">
+          RAM to keep for yourself{saved != null && ` · ${formatMemory(saved)}`}
+        </Heading>
+        <button type="button" aria-label="Why keep RAM for yourself?" aria-expanded={open}
+          aria-controls={helpId} onClick={() => setOpen(!open)}
+          className="grid size-9 shrink-0 place-items-center rounded-full text-[#215545] hover:bg-[#dceee1] focus-visible:outline-2 focus-visible:outline-offset-2">
+          <span aria-hidden="true" className="grid size-4 place-items-center rounded-full border border-current text-xs font-bold leading-none">i</span>
+        </button>
+      </div>
+      <p id={helpId} hidden={!open} className="rounded-lg bg-[#e4f0e8] p-3 text-sm leading-relaxed text-[#153c32]">
+        Your operating system and apps need memory while a renter’s job runs. Keeping RAM for yourself
+        limits how much the job can use, helping your computer stay responsive. On an 8 GB machine,
+        keeping 3 GB leaves up to 5 GB for the job. Docker may set a lower limit.
+      </p>
+    </div>
+  )
+}
+
 function RamAllocation({ total, capacity, value, onChange, disabled, children }) {
   const reserve = Math.round(Number(value) * 1024)
   const valid = reserve >= 1024 && reserve < total
@@ -542,7 +567,7 @@ function RamReserve({ node, onSaved }) {
 
   return (
     <form onSubmit={save} className="my-4 space-y-3 rounded-lg bg-white p-3 text-sm">
-      <h4 className="font-medium text-[#142b24]">RAM to keep for yourself · {formatMemory(saved)}</h4>
+      <RamHeading saved={saved} />
       {available ? (
         <RamAllocation total={total} capacity={capacity} value={value} disabled={saving || booked}
           onChange={(next) => { setDraft(next); setMessage(null) }}>
@@ -951,7 +976,7 @@ function EnrollNodeForm({ formRef, onEnrolled }) {
         </div>
       </fieldset>
       <fieldset className="grid min-w-0 gap-3 rounded-xl bg-[#f2f7f3] p-4" aria-label="RAM allocation">
-        <h3 className="font-semibold text-[#153c32]">RAM to keep for yourself</h3>
+        <RamHeading />
         {!detectedTotal && (
           <LabeledInput label="Total RAM (GB)" type="number" min={1 + 1 / 1024} step="any"
             value={totalRam} onChange={setTotalRam} placeholder="e.g. 8" />
