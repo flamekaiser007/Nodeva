@@ -22,3 +22,21 @@ services:
         value: frontend/dist
       - key: VITE_API_URL
         value: "/"
+
+  - type: web
+    name: nodeva-admin
+    runtime: static
+    branch: codex/public-deployment
+    buildCommand: npm --prefix frontend ci && npm --prefix frontend run build:admin
+    staticPublishPath: frontend/admin/dist
+    routes:
+      - type: rewrite
+        source: /api/admin/dashboard/*
+        destination: https://nodeva-2.onrender.com/admin/dashboard/*
+    headers:
+      - path: /*
+        name: X-Frame-Options
+        value: DENY
+      - path: /*
+        name: Referrer-Policy
+        value: no-referrer

@@ -24,6 +24,7 @@ import { hashPassword, verifyPassword } from '../auth/password.js';
 import { requireJwtSecret, requireJwtVerificationSecrets, signSession } from '../auth/jwt.js';
 import { requireAuth, SESSION_COOKIE } from '../auth/middleware.js';
 import { requireAdminToken } from '../auth/adminToken.js';
+import { isDashboardAdmin, registerAdminReports } from './adminReports.js';
 import { generateResetToken, hashResetToken } from '../auth/passwordReset.js';
 import { rateLimit } from '../auth/rateLimit.js';
 import { checkImageAllowed } from '../jobs/imageAllowlist.js';
@@ -119,8 +120,10 @@ export function createApp(pool, {
   const allowedOrigins = process.env.CORS_ALLOWED_ORIGINS?.split(',').map((origin) => origin.trim()).filter(Boolean);
   const production = process.env.NODE_ENV === 'production';
   const frontendOrigin = new URL(frontendUrl).origin;
+  const adminOrigin = process.env.ADMIN_DASHBOARD_ORIGIN;
   const isBrowserOrigin = (origin, req) => {
     if (!origin) return false;
+    if (adminOrigin && origin === adminOrigin && req.path.startsWith('/admin/dashboard/')) return true;
     if (allowedOrigins?.length) return allowedOrigins.includes(origin);
     if (origin === frontendOrigin) return true;
     if (production) return false;
@@ -561,8 +564,13 @@ export function createApp(pool, {
         return res.status(400).json({ error: e.message });
       }
       const { rows } = await pool.query(
-        `INSERT INTO users (email, password_hash, display_name)
-         VALUES ($1,$2,$3) RETURNING user_id, email, display_name`,
+        `WITH account AS (
+           INSERT INTO users (email, password_hash, display_name)
+           VALUES ($1,$2,$3) RETURNING user_id, email, display_name
+         ), audit AS (
+           INSERT INTO account_sign_ins (user_id, event) SELECT user_id, 'signup' FROM account
+         )
+         SELECT * FROM account`,
         [email, hash, display_name]);
       const user = rows[0];
       const token = signSession(jwtSecret, { userId: user.user_id, email: user.email });
@@ -578,7 +586,7 @@ export function createApp(pool, {
     }
   });
 
-  app.post('/auth/login', browserSession, loginLimiterByIp, loginLimiterByEmail, async (req, res, next) => {
+  app.post(['/auth/login', '/admin/dashboard/login'], browserSession, loginLimiterByIp, loginLimiterByEmail, async (req, res, next) => {
     try {
       const { email, password } = req.body;
       const { rows } = await pool.query(
@@ -598,6 +606,12 @@ export function createApp(pool, {
       if (user.account_status !== 'active') {
         return res.status(403).json({ error: `account is ${user.account_status}` });
       }
+      const adminLogin = req.path.toLowerCase().replace(/\/$/, '') === '/admin/dashboard/login';
+      if (adminLogin && !isDashboardAdmin(user.user_id)) {
+        return res.status(403).json({ error: 'admin_access_required' });
+      }
+      await pool.query('INSERT INTO account_sign_ins (user_id, event) VALUES ($1, $2)',
+        [user.user_id, adminLogin ? 'admin_login' : 'login']);
       const token = signSession(jwtSecret, { userId: user.user_id, email: user.email, sessionVersion: user.session_version });
       sendSession(req, res, token, { id: user.user_id, email: user.email, display_name: user.display_name });
     } catch (e) { next(e); }
@@ -610,7 +624,7 @@ export function createApp(pool, {
     } catch (e) { next(e); }
   });
 
-  app.post('/auth/logout', auth, async (req, res, next) => {
+  app.post(['/auth/logout', '/admin/dashboard/logout'], auth, async (req, res, next) => {
     try {
       await pool.query('DELETE FROM revoked_sessions WHERE expires_at <= now()');
       await pool.query(`INSERT INTO revoked_sessions (token_hash, expires_at)
@@ -1558,20 +1572,17 @@ export function createApp(pool, {
       }
 
       const order = await razorpay.createOrder(resv.quoted_paise, resv.reservation_id);
-      await pool.query(
+      const { rows: [orderPayment] } = await pool.query(
         `INSERT INTO payments (user_id, reservation_id, gateway, gateway_ref, amount_paise, status)
-         VALUES ($1,$2,$3,$4,$5,'created')`,
+         VALUES ($1,$2,$3,$4,$5,'created') RETURNING payment_id`,
         [resv.user_id, resv.reservation_id, razorpay.isConfigured ? 'razorpay' : 'none',
          order.id, resv.quoted_paise]);
 
       if (!razorpay.isConfigured) {
         const client = await pool.connect();
         try {
-          const result = await commitNodeAndCapture(client, hub, resv);
+          const result = await commitNodeAndCapture(client, hub, resv, orderPayment.payment_id);
           if (result.error) return res.status(result.status).json({ error: result.error });
-          await pool.query(
-            "UPDATE payments SET status='captured' WHERE reservation_id=$1 AND gateway_ref=$2",
-            [resv.reservation_id, order.id]);
           return res.json(result);
         } finally {
           client.release();
@@ -1630,7 +1641,7 @@ export function createApp(pool, {
         "UPDATE payments SET status='captured', gateway_ref=$2 WHERE payment_id=$1",
         [payment.payment_id, razorpay_payment_id]);
 
-      const result = await commitNodeAndCapture(client, hub, resv);
+      const result = await commitNodeAndCapture(client, hub, resv, payment.payment_id);
       if (result.error) {
         const refundResult = await issueRefund(pool, razorpay, {
           paymentId: payment.payment_id, reservationId: resv.reservation_id,
@@ -1692,7 +1703,7 @@ export function createApp(pool, {
               [payment.reservation_id]);
             const resv = rows[0];
             if (resv) {
-              const result = await commitNodeAndCapture(client, hub, resv);
+              const result = await commitNodeAndCapture(client, hub, resv, payment.payment_id);
               // Mirrors the /confirm/verify endpoint's compensating refund via
               // the same issueRefund() helper -- this branch was missing it
               // entirely on the first pass, which would have left a payment
@@ -2212,6 +2223,7 @@ export function createApp(pool, {
   });
 
   app.get('/health', (req, res) => res.json({ ok: true }));
+  registerAdminReports(app, pool, auth);
 
   if (process.env.NODEVA_STATIC_DIR) {
     const staticDir = resolve(process.env.NODEVA_STATIC_DIR);
@@ -2515,7 +2527,7 @@ async function resolveDisputeTiebreaker(pool, paymentGateway, groupId) {
 // implementation, so "does confirming actually move the ledger the same
 // way regardless of which path got you there" is true by construction
 // rather than something three copies could quietly drift apart on.
-async function commitNodeAndCapture(client, hub, resv) {
+async function commitNodeAndCapture(client, hub, resv, paymentId) {
   try {
     await client.query('BEGIN');
     const { rows: lockedRows } = await client.query(
@@ -2559,9 +2571,10 @@ async function commitNodeAndCapture(client, hub, resv) {
       'INSERT INTO ledger_entries (txn_id, account_id, amount_paise) VALUES ($1,$2,$3),($1,$4,$5)',
       [txnId, gatewayAcct, -resv.quoted_paise, escrow, resv.quoted_paise]);
 
+    await client.query("UPDATE payments SET status='captured' WHERE payment_id=$1", [paymentId]);
     await client.query(
-      "UPDATE reservations SET status='confirmed', settle_at_slot_end=true, updated_at=now() WHERE reservation_id=$1",
-      [resv.reservation_id]);
+      "UPDATE reservations SET status='confirmed', captured_payment_id=$2, settle_at_slot_end=true, updated_at=now() WHERE reservation_id=$1",
+      [resv.reservation_id, paymentId]);
     await client.query('COMMIT');
 
     return { reservation_id: resv.reservation_id, status: S.CONFIRMED };
@@ -2662,7 +2675,8 @@ export async function settleReservation(pool, reservationId, outcome, computeSec
         `INSERT INTO refund_retries (payment_id, reservation_id, gateway_ref, amount_paise)
          SELECT payment_id, reservation_id, gateway_ref, $2 FROM payments
           WHERE reservation_id = $1 AND status = 'captured' AND gateway = 'razorpay'
-         ON CONFLICT (payment_id) DO NOTHING`, [reservationId, refund]);
+            AND ($3::uuid IS NULL OR payment_id=$3)
+         ON CONFLICT (payment_id) DO NOTHING`, [reservationId, refund, resv.captured_payment_id]);
     }
 
     // providers.rep_jobs_total/rep_jobs_failed were being read by the

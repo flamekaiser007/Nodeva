@@ -8,7 +8,9 @@
     "build": "vite build",
     "lint": "oxlint",
     "preview": "vite preview",
-    "test": "vitest run"
+    "test": "vitest run",
+    "dev:admin": "vite --config admin/vite.config.js",
+    "build:admin": "vite build --config admin/vite.config.js"
   },
   "dependencies": {
     "react": "^19.2.8",
