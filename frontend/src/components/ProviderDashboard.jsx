@@ -7,7 +7,7 @@ import { nextLocalDayStart, toDatetimeLocalValue } from '../lib/datetime'
 const rupees = new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR' })
 
 // Keep manual installs on the worker revision tested with the deployed backend.
-const workerPackage = 'nodeva-worker @ git+https://github.com/flamekaiser007/Nodeva.git@d2eccab77067c872bc6350e7fa7ba387dfb171d2#subdirectory=worker'
+const workerPackage = 'nodeva-worker @ git+https://github.com/flamekaiser007/Nodeva.git@2547dc637610a506c1250c9871b87e190ecf6c21#subdirectory=worker'
 
 const macDockerInstallers = [
   { label: 'Apple silicon (.dmg)', url: 'https://desktop.docker.com/mac/main/arm64/Docker.dmg' },
