@@ -15,7 +15,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "nodeva-worker"
-version = "0.1.1"
+version = "0.1.2"
 description = "Run a NODEVA compute node: rent your idle GPU/CPU to the NODEVA marketplace."
 requires-python = ">=3.11"   # link.py uses asyncio.TaskGroup
 license = { text = "MIT" }

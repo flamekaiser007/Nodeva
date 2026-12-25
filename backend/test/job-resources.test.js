@@ -221,6 +221,8 @@ test('a provider stop leaves the booking intact until retirement refunds the ent
   const ack = worker._awaitMessage((msg) => msg.type === TYPE.PROVIDER_STOP_ACK);
   worker.sock.receive(stop);
   assert.equal((await ack).job_id, stop.job_id);
+  // A sweep between the shutdown report and socket closure is not a reconnect.
+  await reconcileInterruptedJobs();
   worker.sock.receive(stop);
   worker.sock.receive({ ...stop, status: 'succeeded' });
   const booking = await json(await fetch(`${base}/reservations/${reservation_id}`, { headers: authed(buyer.token) }));

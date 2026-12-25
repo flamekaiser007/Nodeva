@@ -284,7 +284,12 @@ export function createApp(pool, {
               FROM reservations r WHERE r.reservation_id=j.reservation_id AND r.node_id=$2
                 AND j.job_id=$1 AND j.status IN ('starting','running')
               RETURNING j.job_id`, [msg.job_id, nodeId]);
-          if (rows.length) return true;
+          if (rows.length) {
+            // A durable stop report can arrive after the next connection
+            // has already authenticated. Only a replay permits an immediate retry.
+            if (msg.replayed === true && hub.isOnline(nodeId)) await restoreInterruptedBookings(nodeId);
+            return true;
+          }
           const existing = await pool.query(
             `SELECT 1 FROM jobs j JOIN reservations r USING (reservation_id)
               WHERE j.job_id=$1 AND r.node_id=$2 AND j.status NOT IN ('starting','running')`, [msg.job_id, nodeId]);
@@ -433,15 +438,15 @@ export function createApp(pool, {
         // time for job delivery before treating an absent job as interrupted.
         const heartbeat = heartbeats.get(id);
         if (heartbeat?.active_job_ids) {
-          await pool.query(
+          const interrupted = await pool.query(
             `UPDATE jobs j SET status='cancelled', provider_stopped=true, completed_at=now()
               FROM reservations r WHERE r.reservation_id=j.reservation_id AND r.node_id=$1
                 AND r.status='running' AND j.status='running'
                 AND j.started_at < $2::timestamptz - interval '30 seconds'
                 AND NOT (j.job_id::text = ANY($3::text[]))`,
             [id, new Date(heartbeat.received_at), heartbeat.active_job_ids]);
+          if (interrupted.rowCount) await restoreInterruptedBookings(id);
         }
-        await restoreInterruptedBookings(id);
         continue;
       }
       // Recover after a server restart or a missed socket-close event.

@@ -153,7 +153,8 @@ class WorkerLink:
     async def _report_provider_stops(self, ws):
         for job_id in self.store.pending_provider_stops():
             await ws.send(json.dumps({"type": "JOB_RESULT", "job_id": job_id,
-                                      "status": "provider_stopped", "duration_seconds": 0}))
+                                      "status": "provider_stopped", "duration_seconds": 0,
+                                      "replayed": not self._stop.is_set()}))
 
     async def _authenticate(self, ws):
         await ws.send(json.dumps({"type": "HELLO", "node_id": self.node_id}))

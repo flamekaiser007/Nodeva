@@ -375,10 +375,15 @@ def test_provider_stop_cancels_job_and_replays_until_acknowledged(link, monkeypa
         assert not link._unsent_results
         await link._report_provider_stops(ws)
         assert ws.last()["status"] == "provider_stopped"
+        assert ws.last()["replayed"] is False
         assert link.store.pending_provider_stops() == ["j1"]
         link.store = ReservationStore(Path(link.store._path))
         await link._report_provider_stops(ws)
         assert ws.sent[-1] == ws.sent[-2]
+        restarted = WorkerLink(url=link.url, node_id=link.node_id, identity=link.identity,
+                               store=link.store, price_paise_hr=link.price_paise_hr)
+        await restarted._report_provider_stops(ws)
+        assert ws.last()["replayed"] is True
 
         async def messages():
             yield json.dumps({"type": "PROVIDER_STOP_ACK", "job_id": "j1"})
