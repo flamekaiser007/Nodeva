@@ -209,7 +209,8 @@ def describe_this_machine() -> dict:
     CPU and RAM are always detected independently. GPU fields are None on a
     CPU-only node or when a GPU query/driver fails; a GPU detection problem
     must never prevent the machine from being listed as CPU capacity."""
-    capacity = job_capacity(detect_cpu_cores(), detect_ram_mb(), docker_capacity())
+    total_ram_mb = detect_ram_mb()
+    capacity = job_capacity(detect_cpu_cores(), total_ram_mb, docker_capacity())
     try:
         gpu = detect_gpus()[0]
         gpu_model, gpu_vram_gb = gpu.model, gpu.vram_total_mb / 1024
@@ -219,6 +220,7 @@ def describe_this_machine() -> dict:
         "gpu_model": gpu_model,
         "gpu_vram_gb": gpu_vram_gb,
         "cpu_cores": capacity["cpu_cores"],
+        "total_ram_mb": total_ram_mb,
         "ram_gb": capacity["ram_mb"] / 1024,
     }
 

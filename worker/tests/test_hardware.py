@@ -132,6 +132,7 @@ def test_describe_this_machine_reports_a_real_gpu(monkeypatch):
         "gpu_model": "NVIDIA GeForce RTX 4090",
         "gpu_vram_gb": 24564 / 1024,
         "cpu_cores": 4,
+        "total_ram_mb": 32768,
         "ram_gb": 3916 / 1024,
     }
 
@@ -163,3 +164,4 @@ def test_describe_this_machine_reports_none_ram_when_genuinely_unknown(monkeypat
     info = describe_this_machine()
     assert info["cpu_cores"] == 0
     assert info["ram_gb"] == 0
+    assert info["total_ram_mb"] is None
