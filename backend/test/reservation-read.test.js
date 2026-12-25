@@ -56,6 +56,7 @@ class HonestWorker {
     const welcomed = this._awaitMessage((m) => m.type === TYPE.WELCOME);
     this.sock.receive({ type: TYPE.CHALLENGE_RESPONSE, signature_hex: sig.toString('hex') });
     await welcomed;
+    this.sock.receive({ type: TYPE.HEARTBEAT, job_capacity: { cpu_cores: 16, ram_mb: 32768 } });
   }
 
   async _onHubMessage(msg) {
@@ -144,6 +145,8 @@ async function enrollNodeAndReserve(buyerToken, dayOffset) {
   await worker.connect(hub);
   const startsAt = Date.UTC(2031, 0, dayOffset, 10, 0);
   const endsAt = startsAt + 3_600_000;
+  await pool.query('INSERT INTO node_availability (node_id, window_start, window_end) VALUES ($1,$2,$3)',
+    [node_id, new Date(startsAt), new Date(endsAt)]);
   const reserveRes = await json(await fetch(`${base}/reservations`, {
     method: 'POST', headers: { ...authed(buyerToken), 'content-type': 'application/json' },
     body: JSON.stringify({ node_id, starts_at: startsAt, ends_at: endsAt }),
@@ -190,6 +193,8 @@ test('a reservation with a job includes it -- the job_id a client would otherwis
   const buyer = await signup('reservation-read-buyer');
   const reservationId = await enrollNodeAndReserve(buyer.token, 5);
   await fetch(`${base}/reservations/${reservationId}/confirm`, { method: 'POST', headers: authed(buyer.token) });
+  await pool.query("UPDATE reservations SET slot=tstzrange(now()-interval '1 minute',now()+interval '1 hour') WHERE reservation_id=$1",
+    [reservationId]);
   const submitRes = await json(await fetch(`${base}/reservations/${reservationId}/jobs`, {
     method: 'POST', headers: { ...authed(buyer.token), 'content-type': 'application/json' },
     body: JSON.stringify({ image: 'alpine:3.20', command: ['echo', 'ok'] }),
@@ -212,4 +217,22 @@ test('an unauthenticated request is rejected', { skip }, async () => {
   const reservationId = await enrollNodeAndReserve(buyer.token, 3);
   const res = await fetch(`${base}/reservations/${reservationId}`);
   assert.equal(res.status, 401);
+});
+
+test('running reservations remain visible when other bookings fill the list', { skip }, async () => {
+  const buyer = await signup('reservation-read-buyer');
+  const reservationId = await enrollNodeAndReserve(buyer.token, 6);
+  await pool.query("UPDATE reservations SET status='running' WHERE reservation_id=$1", [reservationId]);
+  await pool.query(`INSERT INTO reservations (node_id, user_id, slot, price_paise_hr, quoted_paise, status)
+    SELECT node_id, user_id, tstzrange(upper(slot) + i * interval '1 hour',
+           upper(slot) + (i + 1) * interval '1 hour'), price_paise_hr, quoted_paise, 'confirmed'
+      FROM reservations CROSS JOIN generate_series(1, 50) AS i
+     WHERE reservation_id=$1`, [reservationId]);
+
+  const response = await fetch(`${base}/reservations`, { headers: authed(buyer.token) });
+  assert.equal(response.status, 200);
+  const { reservations } = await response.json();
+  assert.equal(reservations[0]?.reservation_id, reservationId);
+  assert.equal(reservations[0]?.status, 'running');
+  assert.equal(reservations.filter(row => row.status === 'confirmed').length, 50);
 });

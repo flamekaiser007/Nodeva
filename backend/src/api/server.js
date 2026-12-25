@@ -1341,7 +1341,14 @@ export function createApp(pool, {
   app.get('/reservations', auth, async (req, res, next) => {
     try {
       const { rows } = await pool.query(
-        `SELECT r.reservation_id, r.node_id, lower(r.slot) AS starts_at,
+        `WITH recent_reservations AS (
+           SELECT reservation_id FROM reservations
+            WHERE user_id = $1 AND status <> 'running'
+              AND (status <> 'cancelled' OR idle_released_at IS NOT NULL)
+            ORDER BY (status IN ('held','confirmed')) DESC, lower(slot) DESC
+            LIMIT 50
+         )
+         SELECT r.reservation_id, r.node_id, lower(r.slot) AS starts_at,
                 upper(r.slot) AS ends_at, r.status, r.quoted_paise,
                 r.price_paise_hr, n.gpu_model, r.idle_release_at, r.idle_released_at,
                 lower(r.slot) + ($2::integer * interval '1 minute') AS idle_release_deadline,
@@ -1368,9 +1375,10 @@ export function createApp(pool, {
                   ORDER BY j.created_at DESC LIMIT 1) AS cancel_requested_at
            FROM reservations r
            JOIN compute_nodes n ON n.node_id = r.node_id
-          WHERE r.user_id = $1 AND (r.status <> 'cancelled' OR r.idle_released_at IS NOT NULL)
-          ORDER BY (r.status IN ('held','confirmed','running')) DESC, lower(r.slot) DESC
-          LIMIT 50`,
+          WHERE r.user_id = $1 AND (r.status = 'running'
+            OR r.reservation_id IN (SELECT reservation_id FROM recent_reservations))
+          ORDER BY (r.status = 'running') DESC,
+                   (r.status IN ('held','confirmed')) DESC, lower(r.slot) DESC`,
         [req.userId, IDLE_RELEASE_GRACE_MINUTES]);
       res.json({ reservations: rows });
     } catch (e) { next(e); }
