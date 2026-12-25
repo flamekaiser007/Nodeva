@@ -132,7 +132,8 @@ export default function App() {
       </main>
     </PageNavigation.Provider>
   }
-  const shareRequested = new URLSearchParams(search).get('view') === 'share'
+  const requestedView = new URLSearchParams(search).get('view')
+  const shareRequested = requestedView === 'share'
   let page
   if (pathname === '/') page = <LandingPage signedIn={Boolean(session)} sessionLoading={session === undefined} onAuth={signIn} onSignOut={signOut} />
   else if (pathname === '/about') page = <AboutPage />
@@ -149,13 +150,13 @@ export default function App() {
     )
   } else {
     page = <Marketplace key={route} session={session} setSession={setSession} onAuth={signIn} onSignOut={signOut}
-      shareRequested={shareRequested} showSignOut={pathname === '/sign-out'} />
+      requestedView={requestedView} showSignOut={pathname === '/sign-out'} />
   }
   return <PageNavigation.Provider value={navigate}>{page}</PageNavigation.Provider>
 }
 
-function Marketplace({ showSignOut, shareRequested, session, setSession, onAuth, onSignOut }) {
-  const [page, setPage] = useState(() => shareRequested && session ? 'share' : 'discover')
+function Marketplace({ showSignOut, requestedView, session, setSession, onAuth, onSignOut }) {
+  const [page, setPage] = useState(() => session && ['share', 'bill'].includes(requestedView) ? requestedView : 'discover')
   const [discoverView, setDiscoverView] = useState('browse')
   const [lastQuery, setLastQuery] = useState(null)
   const [searchResponse, setSearchResponse] = useState(null)
