@@ -57,14 +57,23 @@ function formatWindow(ms) {
 const HOUR_MS = 60 * 60 * 1000
 const BOOKING_DAY_MS = 24 * HOUR_MS
 
+function bookableMinutes(windows) {
+  return windows
+    .map((window) => ({ ...window, start: Math.ceil(window.start / 60_000) * 60_000 }))
+    .filter(({ start, end }) => start < end)
+}
+
 function dailySlots(windows) {
   const slots = []
   for (const window of windows) {
+    const anchor = Math.ceil((window.dayAnchor ?? window.start) / 60_000) * 60_000
     let start = window.start
+    let boundary = anchor + (Math.floor((start - anchor) / BOOKING_DAY_MS) + 1) * BOOKING_DAY_MS
     while (start < window.end) {
-      const end = Math.min(start + BOOKING_DAY_MS, window.end)
+      const end = Math.min(boundary, window.end)
       slots.push({ start, end })
       start = end
+      boundary += BOOKING_DAY_MS
     }
   }
   // Keep the longest option when a provider's windows overlap. Each slot
@@ -158,7 +167,8 @@ export default function BrowseNodes({ onReserve, reservingId }) {
     setLoading(true); setError(null)
     try {
       const { nodes } = await api.listNodes()
-      setNodes(nodes)
+      setNodes(nodes.map((node) => ({ ...node, availability: bookableMinutes(node.availability) }))
+        .filter((node) => node.availability.length > 0))
       setLastUpdated(new Date())
     } catch (e) {
       setError(e.message)

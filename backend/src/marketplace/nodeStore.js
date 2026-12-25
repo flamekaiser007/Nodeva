@@ -80,8 +80,12 @@ export async function browseCatalogue(pool, hub, { now = new Date() } = {}) {
   for (const [nodeId, windows] of windowsByNode) {
     // Leave enough time to click Rent and deliver the signed request.
     const earliestStart = now.getTime() + 60_000;
-    const free = subtractBusy(windows, busyByNode.get(nodeId))
-      .map(({ start, end }) => ({ start: Math.max(start, earliestStart), end }))
+    // Keep the provider's daily boundaries when a booking or elapsed time
+    // cuts into the first day. Only the free portion is offered for rent.
+    const free = windows.flatMap((window) =>
+      subtractBusy([window], busyByNode.get(nodeId)).map(({ start, end }) => ({
+        start: Math.max(start, earliestStart), end, dayAnchor: window.start,
+      })))
       .filter(({ start, end }) => start < end);
     if (free.length) windowsByNode.set(nodeId, free);
     else windowsByNode.delete(nodeId);
