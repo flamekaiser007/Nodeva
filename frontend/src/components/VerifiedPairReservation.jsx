@@ -6,6 +6,7 @@ import { confirmAndPay, RAZORPAY_HANDLED } from '../lib/confirmPayment'
 import DisputeResolution from './DisputeResolution'
 import JobTemplatePicker from './JobTemplatePicker'
 import { buildJobCommand, canRunTemplate } from './jobTemplates'
+import { useJobWindow } from './useJobWindow'
 
 const STEP_LABEL = {
   held: 'Held — awaiting payment',
@@ -30,6 +31,7 @@ const STEP_LABEL = {
 export default function VerifiedPairReservation({ pair, onSettled }) {
   const [a, setA] = useState(pair.a)
   const [b, setB] = useState(pair.b)
+  const { message, submissionError } = useJobWindow(a, b)
   const [busyA, setBusyA] = useState(false)
   const [busyB, setBusyB] = useState(false)
   const [errorA, setErrorA] = useState(null)
@@ -199,7 +201,7 @@ export default function VerifiedPairReservation({ pair, onSettled }) {
       setPrimaryJob({ job_id, status: 'running', gpu_requested: useGpu })
       pollJob(job_id, a.reservation_id, b.reservation_id)
     } catch (e) {
-      setSubmitError(jobCapacityError(e))
+      setSubmitError(submissionError(e) ?? jobCapacityError(e))
     } finally {
       setSubmitBusy(false)
     }
@@ -240,7 +242,8 @@ export default function VerifiedPairReservation({ pair, onSettled }) {
             gpuAvailable={bothGpuAvailable} verifiedPair
           />
           {submitError && <div className="rounded bg-red-50 px-3 py-2 text-sm text-red-700">{submitError}</div>}
-          <button disabled={submitBusy || !canSubmitTemplate}
+          {message && <p role="status" className="text-sm text-neutral-700">{message}</p>}
+          <button disabled={submitBusy || Boolean(message) || !canSubmitTemplate}
             className="mt-1 rounded bg-neutral-800 px-4 py-2 font-medium text-white hover:bg-neutral-900 disabled:opacity-50">
             {submitBusy ? 'Submitting…' : 'Submit Job to Both Nodes'}
           </button>

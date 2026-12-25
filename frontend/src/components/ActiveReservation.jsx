@@ -5,6 +5,7 @@ import { api } from '../api'
 import { confirmAndPay, RAZORPAY_HANDLED } from '../lib/confirmPayment'
 import JobTemplatePicker from './JobTemplatePicker'
 import { buildJobCommand, canRunTemplate } from './jobTemplates'
+import { useJobWindow } from './useJobWindow'
 
 const STEP_LABEL = {
   held: 'Held — awaiting payment',
@@ -23,13 +24,15 @@ const STEP_LABEL = {
 // in order, not an implementation detail hidden behind a spinner.
 export default function ActiveReservation({ reservation, onSettled }) {
   const [status, setStatus] = useState(reservation.status)
+  const { upcoming, message, submissionError } = useJobWindow(reservation)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState(null)
   const [job, setJob] = useState(null)
   const [cancelMessage, setCancelMessage] = useState(null)
   const [templateId, setTemplateId] = useState('custom')
   const [image, setImage] = useState('alpine:3.20')
-  const [command, setCommand] = useState('echo hello from your reserved GPU node')
+  const [command, setCommand] = useState(reservation.gpu_available === false
+    ? 'echo hello from your reserved CPU node' : 'echo hello from your reserved GPU node')
   const [useGpu, setUseGpu] = useState(reservation.gpu_available === true)
   const canSubmitTemplate = canRunTemplate(templateId, image, command, reservation.gpu_available === true)
   const pollRef = useRef(null)
@@ -114,7 +117,7 @@ export default function ActiveReservation({ reservation, onSettled }) {
         setStatus('cancelled')
         setCancelMessage('This booking was released because no job was submitted in time. Find it in My Reservations under History.')
       } else {
-        setError(jobCapacityError(e))
+        setError(submissionError(e) ?? jobCapacityError(e))
       }
     } finally {
       setBusy(false)
@@ -126,7 +129,8 @@ export default function ActiveReservation({ reservation, onSettled }) {
       <div className="mb-3 flex items-center justify-between">
         <h3 className="font-semibold text-neutral-800">Reservation</h3>
         <span className="rounded-full bg-neutral-100 px-2.5 py-1 text-xs font-medium text-neutral-700">
-          {STEP_LABEL[status] ?? status}
+          {status === 'confirmed' && message ? (upcoming ? 'Confirmed — upcoming' : 'Booking window ended')
+            : STEP_LABEL[status] ?? status}
         </span>
       </div>
 
@@ -176,7 +180,8 @@ export default function ActiveReservation({ reservation, onSettled }) {
             image={image} setImage={setImage} command={command} setCommand={setCommand}
             useGpu={useGpu} setUseGpu={setUseGpu} gpuAvailable={reservation.gpu_available === true}
           />
-          <button disabled={busy || !canSubmitTemplate}
+          {message && <p role="status" className="text-sm text-neutral-700">{message}</p>}
+          <button disabled={busy || Boolean(message) || !canSubmitTemplate}
             className="mt-1 rounded bg-neutral-800 px-4 py-2 font-medium text-white hover:bg-neutral-900 disabled:opacity-50">
             {busy ? 'Submitting…' : 'Submit Job'}
           </button>

@@ -54,6 +54,24 @@ describe('job polling', () => {
   beforeEach(() => vi.useFakeTimers())
   afterEach(() => vi.useRealTimers())
 
+  test('enables submission only during the booked window without losing the draft', () => {
+    vi.setSystemTime(new Date(2026, 11, 25, 20, 5))
+    const starts_at = new Date(2026, 11, 26, 20, 3)
+    const ends_at = new Date(2026, 11, 26, 21, 3)
+    render(<ActiveReservation reservation={reservation({ status: 'confirmed', starts_at, ends_at })} />)
+    const submit = screen.getByRole('button', { name: /submit job/i })
+    expect(submit).toBeDisabled()
+    expect(screen.getByText(/you can submit your job from/i)).toHaveTextContent(
+      starts_at.toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' }))
+    fireEvent.change(screen.getByRole('textbox', { name: /command/i }), { target: { value: 'echo draft' } })
+    act(() => vi.advanceTimersByTime(starts_at.getTime() - Date.now()))
+    expect(submit).toBeEnabled()
+    expect(screen.getByRole('textbox', { name: /command/i })).toHaveValue('echo draft')
+    act(() => vi.advanceTimersByTime(3_600_000))
+    expect(submit).toBeDisabled()
+    expect(api.submitJob).not.toHaveBeenCalled()
+  })
+
   test('a terminal job status stops polling and calls onSettled after the debounce', async () => {
     api.submitJob.mockResolvedValue({ job_id: 'job-1' })
     api.getJob.mockResolvedValue({ job_id: 'job-1', status: 'succeeded', stdout: 'hi\n' })

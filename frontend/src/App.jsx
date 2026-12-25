@@ -286,8 +286,10 @@ function Marketplace({ showSignOut, shareRequested, session, setSession, onAuth,
       const resB = await api.reserve(partnerCandidate.node.id, lastQuery.starts_at, lastQuery.ends_at, lastQuery)
       setActiveBookings((current) => [{ id: resA.reservation_id, pair: {
         a: { ...resA, node_id: primaryCandidate.node.id, node_model: primaryCandidate.node.gpu_model,
+          starts_at: lastQuery.starts_at, ends_at: lastQuery.ends_at,
           gpu_available: primaryCandidate.node.gpu_available === true },
         b: { ...resB, node_id: partnerCandidate.node.id, node_model: partnerCandidate.node.gpu_model,
+          starts_at: lastQuery.starts_at, ends_at: lastQuery.ends_at,
           gpu_available: partnerCandidate.node.gpu_available === true },
       } }, ...current])
       setVerifyPrimary(null)
