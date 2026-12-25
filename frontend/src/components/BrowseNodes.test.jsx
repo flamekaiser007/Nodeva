@@ -1,5 +1,5 @@
 import { test, expect, vi, beforeEach } from 'vitest'
-import { render, screen } from '@testing-library/react'
+import { fireEvent, render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 
 vi.mock('../api', () => ({
@@ -132,6 +132,27 @@ test('renters can book fewer GPU hours on one day and keep the other day intact'
     { start, end: start + 3 * HOUR },
     { start: nextDay, end },
   ])
+})
+
+test('a custom start can cross midnight but the booking must fit inside its window', async () => {
+  const start = new Date(2030, 0, 1, 15, 7).getTime()
+  const onReserve = vi.fn()
+  api.listNodes.mockResolvedValue({ nodes: [node({ availability: [{ start, end: start + 24 * HOUR }] })] })
+  render(<BrowseNodes onReserve={onReserve} reservingId={null} />)
+  const input = await screen.findByLabelText(/start time for/i)
+  const button = screen.getByRole('button', { name: /rent this window/i })
+  await userEvent.selectOptions(screen.getByRole('combobox', { name: /duration for/i }), '3')
+  fireEvent.change(input, { target: { value: '2030-01-02T14:00' } })
+  expect(button).toBeDisabled()
+  fireEvent.change(input, { target: { value: '2030-01-01T14:00' } })
+  expect(button).toBeDisabled()
+  fireEvent.change(input, { target: { value: '2030-01-01T23:30' } })
+  expect(screen.getByText('Estimated total ₹129.00')).toBeVisible()
+  await userEvent.click(button)
+  expect(onReserve).toHaveBeenCalledWith(expect.objectContaining({ id: 'node-1' }), {
+    start: new Date(2030, 0, 1, 23, 30).getTime(),
+    end: new Date(2030, 0, 2, 2, 30).getTime(),
+  })
 })
 
 test('a shorter window covered by another does not add a duplicate option', async () => {

@@ -1,4 +1,5 @@
 import { formatMemory } from '../lib/resources'
+import { toDatetimeLocalValue } from '../lib/datetime'
 import { useEffect, useState } from 'react'
 import { api } from '../api'
 import BookableCalendar from './BookableCalendar'
@@ -86,30 +87,58 @@ function durationLabel(start, end) {
 
 function BookingWindow({ slot, node, reservingId, onReserve }) {
   const [hours, setHours] = useState(0)
-  const { start, end } = slot
-  const shorterOptions = Math.ceil((end - start) / HOUR_MS) - 1
-  const selectedEnd = hours ? start + hours * HOUR_MS : end
+  const [startInput, setStartInput] = useState(null)
+  const firstMinute = Math.ceil(slot.start / 60_000) * 60_000
+  const lastMinute = Math.floor((slot.end - 60_000) / 60_000) * 60_000
+  const earliest = toDatetimeLocalValue(new Date(firstMinute))
+  const start = startInput == null || startInput === earliest ? slot.start : new Date(startInput).getTime()
+  const validStart = start === slot.start || (start >= firstMinute && start <= lastMinute)
+  const selectedEnd = hours ? start + hours * HOUR_MS : slot.end
+  const fits = validStart && selectedEnd <= slot.end
+  const shorterOptions = Math.ceil((slot.end - slot.start) / HOUR_MS) - 1
+  const minutes = Math.ceil(Math.round((selectedEnd - start) / 1000) / 60)
+  const price = Math.ceil(node.price_paise_hr * minutes / 60)
   const disabled = Boolean(reservingId)
 
   return (
     <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-neutral-50 px-3 py-2 text-sm">
-      <div className="text-neutral-600">
-        {formatWindow(start)} → {formatWindow(selectedEnd)}
-        <span className="ml-1 text-neutral-500">({durationLabel(start, selectedEnd)})</span>
-        {hours > 0 && <p className="text-xs text-[#285d4c]">Estimated total ₹{(node.price_paise_hr * hours / 100).toFixed(2)}</p>}
+      <div className="text-neutral-600" aria-live="polite">
+        {formatWindow(slot.start)} → {formatWindow(slot.end)}
+        <span className="ml-1 text-neutral-500">({durationLabel(slot.start, slot.end)})</span>
+        {!fits && <p className="text-xs text-red-700">{validStart
+          ? 'Choose fewer hours or an earlier start.'
+          : 'Choose a start within the available window.'}</p>}
+        {fits && (hours > 0 || start !== slot.start) && (
+          <div className="mt-1 text-xs text-[#285d4c]">
+            <p>Booking {formatWindow(start)} → {formatWindow(selectedEnd)}</p>
+            <p>Estimated total ₹{(price / 100).toFixed(2)}</p>
+          </div>
+        )}
       </div>
       <div className="flex flex-wrap items-center gap-2">
+        {firstMinute <= lastMinute && (
+          <label className="flex flex-wrap items-center gap-2 text-[#153c32]">
+            Start
+            <input type="datetime-local" aria-label={`Start time for ${formatWindow(slot.start)}`}
+              min={earliest} max={toDatetimeLocalValue(new Date(lastMinute))}
+              value={startInput ?? earliest} disabled={disabled}
+              onChange={(event) => setStartInput(event.target.value)}
+              className="max-w-full rounded-lg border border-[#baccbf] bg-white px-2 py-1.5" />
+          </label>
+        )}
         {shorterOptions > 0 && (
-          <select aria-label={`Duration for ${formatWindow(start)}`} value={hours} disabled={disabled}
+          <select aria-label={`Duration for ${formatWindow(slot.start)}`} value={hours} disabled={disabled}
             onChange={(event) => setHours(Number(event.target.value))}
             className="rounded-lg border border-[#baccbf] bg-white px-2 py-1.5 text-[#153c32]">
-            <option value={0}>Full window</option>
+            <option value={0}>{start === slot.start ? 'Full window' : 'Until window ends'}</option>
             {Array.from({ length: shorterOptions }, (_, index) => (
-              <option key={index} value={index + 1}>{index + 1} {index === 0 ? 'hour' : 'hours'}</option>
+              <option key={index} value={index + 1} disabled={validStart && start + (index + 1) * HOUR_MS > slot.end}>
+                {index + 1} {index === 0 ? 'hour' : 'hours'}
+              </option>
             ))}
           </select>
         )}
-        <button disabled={disabled} onClick={() => onReserve(node, { start, end: selectedEnd })}
+        <button disabled={disabled || !fits} onClick={() => onReserve(node, { start, end: selectedEnd })}
           className="rounded-lg bg-[#153c32] px-3 py-1.5 text-sm font-semibold text-white hover:bg-[#225849] disabled:opacity-50">
           {reservingId === node.id ? 'Reserving…' : 'Rent this window'}
         </button>
