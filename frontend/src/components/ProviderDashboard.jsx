@@ -498,9 +498,8 @@ function RamHeading({ saved }) {
         </button>
       </div>
       <p id={helpId} hidden={!open} className="rounded-lg bg-[#e4f0e8] p-3 text-sm leading-relaxed text-[#153c32]">
-        Your operating system and apps need memory while a renter’s job runs. Keeping RAM for yourself
-        limits how much the job can use, helping your computer stay responsive. On an 8 GB machine,
-        keeping 3 GB leaves up to 5 GB for the job. Docker may set a lower limit.
+        Keep enough RAM for your computer and apps to run smoothly while someone rents your machine.
+        Renters can use up to the remaining RAM. Docker or your job settings may limit how much they can use.
       </p>
     </div>
   )

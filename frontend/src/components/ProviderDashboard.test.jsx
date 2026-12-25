@@ -346,7 +346,7 @@ test('providers choose their RAM reserve before enrollment and see the Docker ce
   render(<ProviderDashboard />)
   fireEvent.click(await screen.findByRole('button', { name: /enroll a node/i }))
   const info = screen.getByRole('button', { name: 'Why keep RAM for yourself?' })
-  const explanation = screen.getByText(/Your operating system and apps need memory/)
+  const explanation = screen.getByText(/Keep enough RAM for your computer and apps/)
   expect(explanation).not.toBeVisible()
   await userEvent.click(info)
   expect(info).toHaveAttribute('aria-expanded', 'true')
