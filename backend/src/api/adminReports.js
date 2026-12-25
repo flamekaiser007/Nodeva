@@ -10,6 +10,12 @@ function pageOffset(query) {
 
 const handleReport = (report) => (req, res, next) => report(req, res).catch(next);
 
+const capturedPayment = `COALESCE(r.captured_payment_id, (
+  SELECT paid.payment_id FROM payments paid
+   WHERE paid.reservation_id=r.reservation_id AND paid.status IN ('captured','refunded')
+   ORDER BY (paid.status='captured') DESC, paid.created_at, paid.payment_id LIMIT 1
+))`;
+
 export function registerAdminReports(app, pool, auth) {
   app.use('/admin/dashboard', (_req, res, next) => {
     res.set('Cache-Control', 'no-store');
@@ -61,14 +67,40 @@ export function registerAdminReports(app, pool, auth) {
              FROM ledger_transactions t JOIN ledger_entries e USING (txn_id)
              JOIN ledger_accounts a USING (account_id)
             WHERE t.reservation_id=r.reservation_id AND t.kind IN ('settle','release_earnings')
-              AND p.payment_id=COALESCE(r.captured_payment_id, (
-                SELECT paid.payment_id FROM payments paid
-                 WHERE paid.reservation_id=r.reservation_id AND paid.status IN ('captured','refunded')
-                 ORDER BY (paid.status='captured') DESC, paid.created_at, paid.payment_id LIMIT 1
-              ))
+              AND p.payment_id=${capturedPayment}
          ) m ON true
          WHERE p.gateway=$1
          ORDER BY p.created_at DESC, p.payment_id DESC LIMIT 51 OFFSET $2`, [source, offset]);
     res.json({ rows: rows.slice(0, 50), has_more: rows.length > 50 });
+  }));
+
+  app.get('/admin/dashboard/earnings', handleReport(async (req, res) => {
+    const offset = pageOffset(req.query);
+    const source = req.query.source ?? 'razorpay';
+    if (offset === null || !['razorpay', 'none'].includes(source)) {
+      return res.status(400).json({ error: 'invalid_filter' });
+    }
+    const { rows } = await pool.query(
+      `WITH fees AS (
+         SELECT p.payment_id, p.reservation_id, p.amount_paise, payer.display_name AS renter_name,
+                max(e.created_at) AS credited_at, sum(e.amount_paise)::bigint AS fee_paise
+           FROM ledger_entries e JOIN ledger_transactions t USING (txn_id)
+           JOIN ledger_accounts a USING (account_id)
+           JOIN reservations r ON r.reservation_id=t.reservation_id
+           JOIN payments p ON p.payment_id=${capturedPayment}
+           JOIN users payer ON payer.user_id=p.user_id
+          WHERE a.kind='platform_revenue' AND t.kind IN ('settle','release_earnings') AND p.gateway=$1
+          GROUP BY p.payment_id, payer.display_name
+       ), totals AS (
+         SELECT COALESCE(sum(fee_paise), 0)::bigint AS total_paise FROM fees
+       ), page AS (
+         SELECT * FROM fees ORDER BY credited_at DESC, payment_id DESC LIMIT 51 OFFSET $2
+       )
+       SELECT totals.total_paise, page.* FROM totals LEFT JOIN page ON true
+        ORDER BY page.credited_at DESC, page.payment_id DESC`, [source, offset]);
+    const totalPaise = rows[0].total_paise;
+    const entries = rows.filter(row => row.payment_id !== null)
+      .map(({ total_paise, ...row }) => row);
+    res.json({ total_paise: totalPaise, rows: entries.slice(0, 50), has_more: entries.length > 50 });
   }));
 }

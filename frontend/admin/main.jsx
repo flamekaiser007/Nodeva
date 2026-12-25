@@ -48,6 +48,13 @@ function Reports() {
     setRevision(current => current + 1)
   }
 
+  function selectReport(report) {
+    if (tab === report) return
+    setTab(report)
+    setPage(1)
+    setView({ kind: 'loading' })
+  }
+
   async function signIn(event) {
     event.preventDefault()
     const credentials = Object.fromEntries(new FormData(event.currentTarget))
@@ -101,10 +108,11 @@ function Reports() {
     </main> : <main className="reports">
       <h1>Activity and payments</h1>
       <nav aria-label="Reports">
-        <button aria-pressed={tab === 'payments'} onClick={() => { if (tab !== 'payments') { setTab('payments'); setPage(1); setView({ kind: 'loading' }) } }}>Payments</button>
-        <button aria-pressed={tab === 'sign-ins'} onClick={() => { if (tab !== 'sign-ins') { setTab('sign-ins'); setPage(1); setView({ kind: 'loading' }) } }}>Account sign-ins</button>
+        <button aria-pressed={tab === 'payments'} onClick={() => selectReport('payments')}>Payments</button>
+        <button aria-pressed={tab === 'earnings'} onClick={() => selectReport('earnings')}>NODEVA earnings</button>
+        <button aria-pressed={tab === 'sign-ins'} onClick={() => selectReport('sign-ins')}>Account sign-ins</button>
       </nav>
-      {tab === 'payments' && <div className="filters">
+      {tab !== 'sign-ins' && <div className="filters">
         <label>Payment source <select value={source} onChange={event => { setSource(event.target.value); setPage(1); setView({ kind: 'loading' }) }}>
           <option value="razorpay">Razorpay</option>
           <option value="none">NODEVA test ledger</option>
@@ -119,8 +127,9 @@ function Reports() {
       {view.kind === 'loading' && <p role="status">Loading report…</p>}
       {view.kind === 'error' && <div role="alert">{view.message} <button onClick={reload}>Retry</button></div>}
       {view.kind === 'ready' && <>
-        {view.rows.length === 0 ? <p>No {tab === 'payments' ? 'payments for this source' : 'sign-ins'} found.</p>
-          : tab === 'payments' ? <Payments rows={view.rows} /> : <SignIns rows={view.rows} />}
+        {tab === 'payments' && (view.rows.length ? <Payments rows={view.rows} /> : <p>No payments for this source.</p>)}
+        {tab === 'earnings' && <Earnings report={view} source={source} />}
+        {tab === 'sign-ins' && (view.rows.length ? <SignIns rows={view.rows} /> : <p>No sign-ins found.</p>)}
         <div className="pagination">
           <button disabled={page < 2} onClick={() => { setPage(page - 1); setView({ kind: 'loading' }) }}>Previous</button>
           <span>Page {page}</span>
@@ -128,6 +137,27 @@ function Reports() {
         </div>
       </>}
     </main>}
+  </>
+}
+
+function Earnings({ report, source }) {
+  return <>
+    <section className="earnings-total" aria-labelledby="earnings-total">
+      <h2 id="earnings-total">Total NODEVA earnings</h2>
+      <strong>{rupees(report.total_paise)}</strong>
+      <p>All-time platform fees · {source === 'none' ? 'Test ledger' : 'Razorpay'}</p>
+    </section>
+    {report.rows.length === 0 ? <p>No platform fees for this source.</p> : <div className="table-wrap">
+      <table aria-label="NODEVA earnings">
+        <thead><tr><th>Credited</th><th>Renter</th><th>Payment amount</th><th>NODEVA fee</th></tr></thead>
+        <tbody>{report.rows.map(row => <tr key={row.payment_id}>
+          <td>{timestamp.format(new Date(row.credited_at))}</td>
+          <td>{row.renter_name}<small>{row.payment_id}</small></td>
+          <td>{rupees(row.amount_paise)}</td>
+          <td>{rupees(row.fee_paise)}</td>
+        </tr>)}</tbody>
+      </table>
+    </div>}
   </>
 }
 

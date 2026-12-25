@@ -25,4 +25,8 @@ th { background: #e4eee7; white-space: nowrap; }
 td { border-top: 1px solid #dce7de; font-variant-numeric: tabular-nums; }
 small { display: block; margin-top: 4px; color: #466357; overflow-wrap: anywhere; }
 .status { background: #e6f0e9; padding: 2px 6px; border-radius: 4px; white-space: nowrap; }
+.earnings-total { margin-bottom: 20px; padding: 22px; background: #fff; border: 1px solid #cfdfd3; border-radius: 10px; }
+.earnings-total h2 { margin: 0 0 8px; font-size: 1rem; }
+.earnings-total strong { color: #174c3a; font-size: clamp(2rem, 5vw, 3rem); font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.earnings-total p { margin: 6px 0 0; }
 [role=alert] { color: #942c20; }

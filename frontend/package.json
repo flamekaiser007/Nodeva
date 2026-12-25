@@ -5,7 +5,7 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
-    "build": "vite build",
+    "build": "vite build && vite build --config admin/vite.config.js --outDir ../dist/admin",
     "lint": "oxlint",
     "preview": "vite preview",
     "test": "vitest run",

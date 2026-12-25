@@ -4,6 +4,7 @@ import react from '@vitejs/plugin-react'
 
 export default defineConfig({
   root: fileURLToPath(new URL('.', import.meta.url)),
+  base: './',
   plugins: [react()],
   build: { outDir: 'dist' },
   server: { port: 5174, strictPort: true, proxy: { '/api': {

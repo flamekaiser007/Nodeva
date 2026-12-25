@@ -107,6 +107,16 @@ test('admin reports require an approved account and show the actual payment spli
   const row = (await report.json()).rows.find(item => item.payment_id === payment_id);
   assert.deepEqual([row.renter_email,row.provider_email,row.amount_paise,row.provider_paise,row.fee_paise,row.refund_paise],
     [renter.email,provider.email,4300,1935,215,2150]);
+  const earnings = async (query, headers = auth) => request(adminRoute + '/earnings?' + query, 'GET', undefined, headers);
+  assert.equal((await earnings('', {})).status, 401);
+  const fees = await (await earnings('source=razorpay')).json();
+  assert.equal(fees.rows.find(item => item.payment_id === payment_id).fee_paise, 215);
+  assert.ok(fees.total_paise >= 215);
+  const beyondLast = await (await earnings('source=razorpay&page=100000')).json();
+  assert.equal(beyondLast.total_paise, fees.total_paise);
+  assert.deepEqual(beyondLast.rows, []);
+  const testFees = await (await earnings('source=none')).json();
+  assert.ok(testFees.rows.every(item => item.payment_id !== payment_id));
   assert.equal((await request(adminRoute + '/logout', 'POST', undefined, { ...auth, Origin: origin })).status, 204);
   assert.equal((await request(adminRoute + '/payments', 'GET', undefined, auth)).status, 401);
 });
