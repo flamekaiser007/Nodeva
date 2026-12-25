@@ -6,6 +6,7 @@ import ResultsList from './components/ResultsList'
 import BrowseNodes from './components/BrowseNodes'
 import ActiveReservation from './components/ActiveReservation'
 import VerifiedPairReservation from './components/VerifiedPairReservation'
+import Billing from './components/Billing'
 import ProviderDashboard from './components/ProviderDashboard'
 import ResetPassword from './components/ResetPassword'
 import MyReservations from './components/MyReservations'
@@ -362,6 +363,7 @@ function Marketplace({ showSignOut, shareRequested, session, setSession, onAuth,
             {session && <>
               <NavButton active={page === 'compute'} onClick={() => navigate('compute')}>My Compute</NavButton>
               <NavButton active={page === 'share'} onClick={() => navigate('share')}>Share Compute</NavButton>
+              <NavButton active={page === 'bill'} onClick={() => navigate('bill')}>Bill</NavButton>
             </>}
           </nav>
           <div className="marketplace-actions col-start-2 row-start-1 flex min-w-0 flex-wrap items-center justify-end gap-x-3 gap-y-1 text-sm lg:col-auto lg:row-auto">
@@ -400,6 +402,12 @@ function Marketplace({ showSignOut, shareRequested, session, setSession, onAuth,
           </div>
         )}
 
+        {page === 'bill' && session && (
+          <>
+            <WorkspaceHero title="Bill" description="Track what you earned by sharing compute and what you got back as a renter." animate={false} />
+            <Billing />
+          </>
+        )}
         {page === 'share' && session ? (
           <>
             <WorkspaceHero title="Share Compute" description="Manage your machines, booking windows, and earnings." animate={false} />

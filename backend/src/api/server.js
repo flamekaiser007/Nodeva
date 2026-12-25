@@ -24,6 +24,7 @@ import { hashPassword, verifyPassword } from '../auth/password.js';
 import { requireJwtSecret, requireJwtVerificationSecrets, signSession } from '../auth/jwt.js';
 import { requireAuth, SESSION_COOKIE } from '../auth/middleware.js';
 import { requireAdminToken } from '../auth/adminToken.js';
+import { registerBilling } from './billing.js';
 import { isDashboardAdmin, registerAdminReports } from './adminReports.js';
 import { generateResetToken, hashResetToken } from '../auth/passwordReset.js';
 import { rateLimit } from '../auth/rateLimit.js';
@@ -2248,6 +2249,7 @@ export function createApp(pool, {
 
   app.get('/health', (req, res) => res.json({ ok: true }));
   registerAdminReports(app, pool, auth);
+  registerBilling(app, pool, auth);
 
   if (process.env.NODEVA_STATIC_DIR) {
     const staticDir = resolve(process.env.NODEVA_STATIC_DIR);

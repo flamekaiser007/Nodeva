@@ -90,6 +90,8 @@ export const api = {
       body: JSON.stringify({ node_id, starts_at, ends_at, requirements }),
     }),
 
+  billing: (kind, page, options) => request(`/billing?${new URLSearchParams({ kind, page })}`, options),
+
   myReservations: () => request('/reservations'),
 
   // Returns either {status:'confirmed', ...} directly (no live gateway

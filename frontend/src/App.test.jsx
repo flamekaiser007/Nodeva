@@ -14,6 +14,7 @@ vi.mock('./api', async (importOriginal) => {
       logout: vi.fn(),
       session: vi.fn(),
       getReservation: vi.fn(),
+      billing: vi.fn(),
       myReservations: vi.fn().mockResolvedValue({ reservations: [] }),
       providerDashboard: vi.fn().mockResolvedValue({
         nodes: [], disputes: [],
@@ -290,4 +291,27 @@ test('the renter and provider walkthroughs expand independently', () => {
   expect(booking).toHaveAttribute('aria-expanded', 'true')
   expect(provider).toHaveAttribute('aria-expanded', 'true')
   expect(screen.getByText(/review the quoted total/)).toBeVisible()
+})
+
+test('Bill shows provider credits and renter refunds in their respective histories', async () => {
+  api.session.mockResolvedValue({ user: { display_name: 'Test account' } })
+  const booking = { id: 'entry', recorded_at: '2026-12-25T18:00:00Z', payment_source: 'none' }
+  api.billing.mockImplementation(async (kind) => ({
+    rows: [kind === 'earnings'
+      ? { ...booking, amount_paise: 5151 }
+      : { ...booking, amount_paise: 8224430, status: 'ledger_credit' }],
+    has_more: false,
+  }))
+  render(<App />)
+
+  const nav = await screen.findByRole('navigation', { name: 'Main navigation' })
+  const bill = await within(nav).findByRole('button', { name: 'Bill' })
+  fireEvent.click(bill)
+  expect(bill).toHaveAttribute('aria-current', 'page')
+  const payments = within(screen.getByRole('region', { name: 'Provider payments' }))
+  const refunds = within(screen.getByRole('region', { name: 'Renter refunds' }))
+  expect(await payments.findByText('₹51.51')).toBeInTheDocument()
+  expect(await refunds.findByText('₹82,244.30')).toBeInTheDocument()
+  expect(refunds.getByText('Ledger credit')).toBeInTheDocument()
+  expect(refunds.getByText('NODEVA test ledger')).toBeInTheDocument()
 })
