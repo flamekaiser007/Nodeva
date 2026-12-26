@@ -9,9 +9,9 @@
 // local getters instead so what's displayed and what's submitted actually
 // agree, in every form that needs this, not just the one that happened to
 // get caught first.
-export function toDatetimeLocalValue(d) {
+export function toDatetimeLocalValue(d, { seconds = false } = {}) {
   const pad = (n) => String(n).padStart(2, '0')
-  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}${seconds ? `:${pad(d.getSeconds())}` : ''}`
 }
 
 // Use the next local midnight rather than adding a fixed 24 hours. Calendar

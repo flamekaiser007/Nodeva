@@ -51,22 +51,17 @@ const BROWSE_TASKS = [
 function formatWindow(ms) {
   return new Date(ms).toLocaleString(undefined, {
     month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit',
+    ...(ms % 60_000 ? { second: '2-digit' } : {}),
   })
 }
 
 const HOUR_MS = 60 * 60 * 1000
 const BOOKING_DAY_MS = 24 * HOUR_MS
 
-function bookableMinutes(windows) {
-  return windows
-    .map((window) => ({ ...window, start: Math.ceil(window.start / 60_000) * 60_000 }))
-    .filter(({ start, end }) => start < end)
-}
-
 function dailySlots(windows) {
   const slots = []
   for (const window of windows) {
-    const anchor = Math.ceil((window.dayAnchor ?? window.start) / 60_000) * 60_000
+    const anchor = window.dayAnchor ?? window.start
     let start = window.start
     let boundary = anchor + (Math.floor((start - anchor) / BOOKING_DAY_MS) + 1) * BOOKING_DAY_MS
     while (start < window.end) {
@@ -97,11 +92,11 @@ function durationLabel(start, end) {
 function BookingWindow({ slot, node, reservingId, onReserve }) {
   const [hours, setHours] = useState(0)
   const [startInput, setStartInput] = useState(null)
-  const firstMinute = Math.ceil(slot.start / 60_000) * 60_000
-  const lastMinute = Math.floor((slot.end - 60_000) / 60_000) * 60_000
-  const earliest = toDatetimeLocalValue(new Date(firstMinute))
-  const start = startInput == null || startInput === earliest ? slot.start : new Date(startInput).getTime()
-  const validStart = start === slot.start || (start >= firstMinute && start <= lastMinute)
+  const showSeconds = slot.start % 60_000 !== 0
+  const lastStart = slot.end - 60_000
+  const earliest = toDatetimeLocalValue(new Date(slot.start), { seconds: showSeconds })
+  const start = startInput == null || new Date(startInput).getTime() === Math.floor(slot.start / 1000) * 1000 ? slot.start : new Date(startInput).getTime()
+  const validStart = start === slot.start || (start >= slot.start && start <= lastStart)
   const selectedEnd = hours ? start + hours * HOUR_MS : slot.end
   const fits = validStart && selectedEnd <= slot.end
   const shorterOptions = Math.ceil((slot.end - slot.start) / HOUR_MS) - 1
@@ -125,11 +120,11 @@ function BookingWindow({ slot, node, reservingId, onReserve }) {
         )}
       </div>
       <div className="flex flex-wrap items-center gap-2">
-        {firstMinute <= lastMinute && (
+        {slot.start <= lastStart && (
           <label className="flex flex-wrap items-center gap-2 text-[#153c32]">
             Start
             <input type="datetime-local" aria-label={`Start time for ${formatWindow(slot.start)}`}
-              min={earliest} max={toDatetimeLocalValue(new Date(lastMinute))}
+              step={showSeconds ? 1 : 60} min={earliest} max={toDatetimeLocalValue(new Date(lastStart), { seconds: showSeconds })}
               value={startInput ?? earliest} disabled={disabled}
               onChange={(event) => setStartInput(event.target.value)}
               className="max-w-full rounded-lg border border-[#baccbf] bg-white px-2 py-1.5" />
@@ -167,7 +162,7 @@ export default function BrowseNodes({ onReserve, reservingId }) {
     setLoading(true); setError(null)
     try {
       const { nodes } = await api.listNodes()
-      setNodes(nodes.map((node) => ({ ...node, availability: bookableMinutes(node.availability) }))
+      setNodes(nodes
         .filter((node) => node.availability.length > 0))
       setLastUpdated(new Date())
     } catch (e) {

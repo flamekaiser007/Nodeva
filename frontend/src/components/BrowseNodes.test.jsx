@@ -105,7 +105,7 @@ test('bookings run for 24 hours from the first available time and stop at the pr
   ])
 })
 
-test('rounds the first free minute up and keeps the provider’s daily start', async () => {
+test('keeps the exact earliest start and the provider’s daily start', async () => {
   const dayAnchor = new Date(2030, 0, 1, 19, 44).getTime()
   const start = new Date(2030, 0, 1, 19, 58, 42).getTime()
   const end = dayAnchor + 48 * HOUR
@@ -113,12 +113,12 @@ test('rounds the first free minute up and keeps the provider’s daily start', a
   api.listNodes.mockResolvedValue({ nodes: [node({ availability: [{ start, end, dayAnchor }] })] })
   render(<BrowseNodes onReserve={onReserve} reservingId={null} />)
   const [first, second] = await screen.findAllByLabelText(/start time for/i)
-  expect(first).toHaveValue('2030-01-01T19:59')
+  expect(new Date(first.value).getTime()).toBe(start)
   expect(second).toHaveValue('2030-01-02T19:44')
-  expect(screen.getByText('(23h 45 min)')).toBeVisible()
+  expect(screen.getByText('(23h 46 min)')).toBeVisible()
   await userEvent.click(screen.getAllByRole('button', { name: /rent this window/i })[0])
   expect(onReserve.mock.calls[0][1]).toEqual({
-    start: new Date(2030, 0, 1, 19, 59).getTime(), end: dayAnchor + 24 * HOUR,
+    start: new Date(2030, 0, 1, 19, 58, 42).getTime(), end: dayAnchor + 24 * HOUR,
   })
 })
 
