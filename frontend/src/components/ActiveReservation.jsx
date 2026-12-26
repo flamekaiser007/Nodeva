@@ -28,6 +28,7 @@ export default function ActiveReservation({ reservation, onSettled }) {
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState(null)
   const [job, setJob] = useState(reservation.job ?? null)
+  const [preparingNextJob, setPreparingNextJob] = useState(false)
   const [cancelMessage, setCancelMessage] = useState(null)
   const [templateId, setTemplateId] = useState('custom')
   const [image, setImage] = useState('alpine:3.20')
@@ -35,6 +36,7 @@ export default function ActiveReservation({ reservation, onSettled }) {
     ? 'echo hello from your reserved CPU node' : 'echo hello from your reserved GPU node')
   const [useGpu, setUseGpu] = useState(reservation.gpu_available === true)
   const canSubmitTemplate = canRunTemplate(templateId, image, command, reservation.gpu_available === true)
+  const showJobResult = job?.status === 'succeeded' && !preparingNextJob
   const pollRef = useRef(null)
 
   useEffect(() => () => {
@@ -117,6 +119,7 @@ export default function ActiveReservation({ reservation, onSettled }) {
       const { job_id } = await api.submitJob(reservation.reservation_id, {
         image, command: buildJobCommand(templateId, command), timeout_seconds: 60, use_gpu: useGpu,
       })
+      setPreparingNextJob(false)
       setStatus('running')
       setJob({ job_id, status: 'running', gpu_requested: useGpu, gpu_attached: false })
       const timer = setInterval(async () => {
@@ -156,7 +159,8 @@ export default function ActiveReservation({ reservation, onSettled }) {
         <h3 className="font-semibold text-neutral-800">Reservation</h3>
         <span className="rounded-full bg-neutral-100 px-2.5 py-1 text-xs font-medium text-neutral-700">
           {status === 'confirmed' && message ? (upcoming ? 'Confirmed — upcoming' : 'Booking window ended')
-            : STEP_LABEL[status] ?? status}
+            : status === 'confirmed' && showJobResult ? 'Job completed — session active'
+              : STEP_LABEL[status] ?? status}
         </span>
       </div>
 
@@ -199,7 +203,21 @@ export default function ActiveReservation({ reservation, onSettled }) {
         </>
       )}
 
-      {status === 'confirmed' && (
+      {status === 'confirmed' && showJobResult && (
+        <div className="space-y-2">
+          <p role="status" className="text-sm text-neutral-700">
+            {message ?? 'Job completed. Your reservation is still active.'}
+          </p>
+          {!message && (
+            <button type="button" onClick={() => { setError(null); setPreparingNextJob(true) }} disabled={busy}
+              className="rounded border border-neutral-300 px-4 py-2 text-sm font-medium text-neutral-800 hover:bg-neutral-100 disabled:opacity-50">
+              Run another job
+            </button>
+          )}
+        </div>
+      )}
+
+      {status === 'confirmed' && !showJobResult && (
         <form onSubmit={submitJob} className="grid gap-2">
           <JobTemplatePicker
             templateId={templateId} setTemplateId={setTemplateId}

@@ -72,7 +72,7 @@ describe('job polling', () => {
     expect(api.submitJob).not.toHaveBeenCalled()
   })
 
-  test('a successful job keeps the form open for a second job until the session ends', async () => {
+  test('a successful job hides the form and lets the renter start another job', async () => {
     api.submitJob.mockResolvedValue({ job_id: 'job-1' })
     api.getJob.mockResolvedValue({ job_id: 'job-1', status: 'succeeded', reservation_status: 'confirmed', stdout: 'hi\n' })
     const onSettled = vi.fn()
@@ -84,7 +84,11 @@ describe('job polling', () => {
     expect(screen.getByText(/^hi$/)).toBeInTheDocument()
     expect(onSettled).not.toHaveBeenCalled()
     expect(screen.getByRole('button', { name: 'End session' })).toBeEnabled()
+    expect(screen.queryByRole('button', { name: /submit job/i })).not.toBeInTheDocument()
+    expect(screen.queryByText('Ready-to-run template')).not.toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Run another job' }))
     expect(screen.getByRole('button', { name: /submit job/i })).toBeEnabled()
+    expect(api.submitJob).toHaveBeenCalledTimes(1)
     api.submitJob.mockResolvedValue({ job_id: 'job-2' })
     api.getJob.mockResolvedValue({ job_id: 'job-2', status: 'succeeded', reservation_status: 'completed' })
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: /submit job/i })) })
