@@ -175,7 +175,7 @@ test('marketplace sign-in opens in place and goes to the homepage after login', 
 
 test.each([
   ['How it works', 'How it works', 'Enroll your machine'],
-  ['FAQ', 'Frequently asked questions', 'Do I need an account to browse?'],
+  ['FAQ', 'Frequently asked questions', 'How do I book compute and start my first job?'],
 ])('marketplace opens %s in a pop-up', async (label, title, detail) => {
   const { container } = render(<App />)
   await screen.findByRole('button', { name: label })
@@ -235,10 +235,10 @@ test.each(['/sign-in', '/discover?view=share'])('sign-in from %s goes to the hom
 
 test.each([
   ['Main navigation', 'How it works', 'How it works', 'Enroll your machine'],
-  ['Main navigation', 'FAQ', 'Frequently asked questions', 'Do I need an account to browse?'],
+  ['Main navigation', 'FAQ', 'Frequently asked questions', 'How do I book compute and start my first job?'],
   ['Footer', 'How it works', 'How it works', 'Enroll your machine'],
-  ['Footer', 'FAQ', 'Frequently asked questions', 'Do I need an account to browse?'],
-  [null, 'Read the FAQ', 'Frequently asked questions', 'Do I need an account to browse?'],
+  ['Footer', 'FAQ', 'Frequently asked questions', 'How do I book compute and start my first job?'],
+  [null, 'Read the FAQ', 'Frequently asked questions', 'How do I book compute and start my first job?'],
 ])('About opens %s %s in a pop-up', (navigation, label, title, detail) => {
   window.history.replaceState(null, '', '/about')
   const { container } = render(<App />)
@@ -252,7 +252,7 @@ test.each([
 
 test.each([
   ['/about', 'About NODEVA', 'Why we built NODEVA'],
-  ['/faq', 'Frequently asked questions', 'Do I need an account to browse?'],
+  ['/faq', 'Frequently asked questions', 'How do I book compute and start my first job?'],
   ['/how-it-works', 'How it works', 'Enroll your machine'],
 ])('renders the dedicated %s page', (path, title, detail) => {
   window.history.replaceState(null, '', path)

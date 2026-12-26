@@ -11,16 +11,46 @@ const rentalSteps = [
 ]
 
 const questions = [
-  { title: 'Do I need an account to browse?', description: 'You can browse machines and search availability without an account. Sign in when you are ready to reserve or share compute.' },
-  { title: 'How do I know whether my job has GPU access?', description: 'Open your reservation’s job details to see whether the worker confirmed GPU attachment. Supported NVIDIA workers on Linux also report sampled peak GPU memory for the job.' },
-  { title: 'What do I need to share a machine?', description: 'Install Python 3.11 or newer with pip and Git, and make sure Docker is running. In Share Compute → Enroll a node, select your operating system to find the Docker Desktop installer and worker setup steps.' },
-  { title: 'What kinds of jobs can I run?', description: 'NODEVA runs container jobs such as Python scripts, FFmpeg encoding, Blender rendering, and AI inference. Choose a template or use an allowed container image and command.' },
-  { title: 'What if my preferred time is already booked?', description: 'When your search has no exact matches, Discover can suggest the next available slot that fits your hardware, budget, and booking duration.' },
-  { title: 'How do I see the cost before booking?', description: 'Search results show the hourly rate and quoted total for the selected window. Review the quote before confirming payment.' },
-  { title: 'Can I cancel a booking or running job?', description: 'Open My Compute to cancel an eligible booking or request that a running job stop. Cancellation can stay pending while the worker reconnects. Used compute time may still be charged.' },
-  { title: 'Where do I find job output and errors?', description: 'In My Compute, open the reservation’s job and GPU details. Job logs show output and errors when the worker has reported them.' },
-  { title: 'Which computers can share CPU or GPU compute?', description: 'The NODEVA worker supports CPU jobs on Windows, Linux, and macOS. Use container images that match the worker runtime’s CPU architecture. GPU sharing requires a Linux worker with a supported GPU runtime.' },
-  { title: 'Why is my machine missing from Discover?', description: 'Check Share Compute for worker connectivity, Docker readiness, rentable capacity, and an open booking window. Search results also depend on the renter’s hardware and budget filters.' },
+  {
+    title: 'How do I book compute and start my first job?',
+    description: 'In Discover, choose a machine, a start time, and how long you need it. Review the quote and confirm the booking. In My Compute → Active, open job setup, choose a template or enter a command, and select Submit Job once your slot opens.',
+  },
+  {
+    title: 'Can I run more than one job on the same booking?',
+    description: 'Yes. After a job succeeds, its output stays visible. Select Run another job to reopen the form and use the remaining time on the same booking. Choose End session when you’re done.',
+  },
+  {
+    title: 'How do I choose between CPU and GPU compute?',
+    description: 'Choose a CPU-only machine for jobs like scripts that can run without hardware acceleration. If your job needs a GPU, look for a machine with enough GPU memory and enable the provider’s GPU in job setup. Job and GPU details shows whether the GPU was attached and displays the worker’s output and errors.',
+  },
+  {
+    title: 'How much will I get back if I end a session early?',
+    description: 'My Compute → Active shows the compute time used and an estimated refund for eligible bookings. If you end early, NODEVA deducts compute used and its fee before returning the unused balance. If the provider retires the listing early, the fee comes out of the provider’s earnings and you get back the unused balance. If a job is running, the final refund depends on when it stops.',
+  },
+  {
+    title: 'Can I release a booking if I forget to start a job?',
+    description: 'In My Compute → Active, turn on Release this booking if idle when the option is available. If you submit no job by the displayed deadline, NODEVA releases the booking and refunds the payment. A booking with no jobs can still be charged in full if it expires without idle release.',
+  },
+  {
+    title: 'What happens if the provider’s machine goes offline?',
+    description: 'NODEVA gives the provider time to reconnect. Check My Compute for updates while you wait. If the provider misses the reconnection deadline, NODEVA retires the listing and settles the booking, returning any unused balance.',
+  },
+  {
+    title: 'Where can I see my refunds or provider earnings?',
+    description: 'Open Bill to see Renter refunds and Provider payments. Refund entries show their status. Entries marked NODEVA test ledger are credits or earnings recorded in the test ledger. My Compute → History also shows refunds for finished bookings.',
+  },
+  {
+    title: 'What do I need to share my machine?',
+    description: 'Go to Share Compute → Enroll a node and select your operating system for the setup steps. You’ll need Docker running, Git, and Python 3.11 or newer with pip. Windows, macOS, and Linux support CPU sharing. GPU sharing requires Linux and a supported GPU runtime.',
+  },
+  {
+    title: 'Why is my machine missing from Discover?',
+    description: 'In Share Compute → My Machines, check that the worker is connected, Docker is ready, and the machine has rentable capacity. Then check that at least one booking window is open. Renter search filters can also hide machines that exceed the budget or fall short of the hardware requirements.',
+  },
+  {
+    title: 'What does “RAM to keep for yourself” do?',
+    description: 'It leaves memory available for your operating system and apps while a renter’s job runs. Increasing it reduces how much RAM NODEVA makes available to renters. Docker settings can limit that amount further.',
+  },
 ]
 
 const providerSteps = [
