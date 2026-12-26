@@ -489,7 +489,9 @@ test('enrollment shows setup only for the operating system the user selects', as
   expect(within(windows).getByRole('link', { name: 'Windows Arm (.exe, Early Access)' })).toHaveAttribute('href', 'https://desktop.docker.com/win/main/arm64/Docker%20Desktop%20Installer.exe')
   expect(within(windows).queryByText(/winget install.*Docker/)).not.toBeInTheDocument()
   expect(within(windows).getByText(/^py -3\.13 -m venv/)).toBeVisible()
-  expect(within(windows).getByText(/nodeva-identity\.exe/)).toBeVisible()
+  const windowsEnrollment = within(windows).getByRole('heading', { name: 'Enroll the machine and start sharing' }).closest('li')
+  expect(within(windowsEnrollment).getByRole('button', { name: 'Copy Windows public identity command' })).toBeVisible()
+  expect(within(windowsEnrollment).getByText('Example public identity output')).toBeVisible()
 
   fireEvent.change(screen.getByLabelText('Public identity'), { target: { value: 'a'.repeat(64) } })
   fireEvent.click(screen.getByRole('radio', { name: 'Linux' }))
@@ -502,11 +504,13 @@ test('enrollment shows setup only for the operating system the user selects', as
   expect(within(linux).queryByText(/apt install docker\.io/)).not.toBeInTheDocument()
   expect(within(linux).getByText(/^python3 -m venv/)).toBeVisible()
   expect(within(linux).getByText(/^python -m pip install .*nodeva-worker/)).toBeVisible()
+  expect(within(linux).getByRole('button', { name: 'Copy Linux public identity command' })).toBeVisible()
 
   fireEvent.click(screen.getByRole('radio', { name: 'macOS' }))
   expect(linux).not.toBeInTheDocument()
   const mac = within(screen.getByRole('region', { name: 'macOS setup' }))
   expect(mac.getByText('Python 3.11 or newer with pip')).toBeVisible()
+  expect(mac.getByRole('button', { name: 'Copy macOS public identity command' })).toBeVisible()
   expect(mac.queryByText('brew install --cask docker-desktop')).not.toBeInTheDocument()
   expect(mac.getByRole('link', { name: 'Apple silicon (.dmg)' })).toHaveAttribute('href', 'https://desktop.docker.com/mac/main/arm64/Docker.dmg')
   expect(mac.getByRole('link', { name: 'Intel (.dmg)' })).toHaveAttribute('href', 'https://desktop.docker.com/mac/main/amd64/Docker.dmg')
@@ -523,7 +527,15 @@ test('the enrollment copy icons copy commands for the selected platform', async 
 
   await user.click(screen.getByRole('radio', { name: 'Windows' }))
   await user.click(screen.getByRole('button', { name: 'Copy Windows worker install and identity commands' }))
-  expect(await navigator.clipboard.readText()).toBe(screen.getByText(/nodeva-identity\.exe/).textContent)
+  expect(await navigator.clipboard.readText()).toMatch(/^& .* -m pip install[\s\S]*nodeva-identity\.exe/)
+  await user.click(screen.getByRole('button', { name: 'Copy Windows public identity command' }))
+  expect(await navigator.clipboard.readText()).toBe('& "$HOME\\.nodeva-venv\\Scripts\\nodeva-identity.exe"')
+
+  for (const platform of ['Linux', 'macOS']) {
+    await user.click(screen.getByRole('radio', { name: platform }))
+    await user.click(screen.getByRole('button', { name: `Copy ${platform} public identity command` }))
+    expect(await navigator.clipboard.readText()).toBe('nodeva-identity')
+  }
 })
 
 test('the offline run command includes --url, pointing at THIS deployment', async () => {

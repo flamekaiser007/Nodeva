@@ -1092,7 +1092,8 @@ function MacSetup() {
         </li>
         <li className="space-y-2">
           <h3 className="font-semibold text-[#153c32]">Enroll the Mac and start sharing</h3>
-          <p>Paste the output into <strong>Public identity</strong> below, choose how much RAM to keep, set your price and availability, then select <strong>Enroll this machine</strong>. In <strong>My Machines</strong>, copy the <strong>Manual worker command</strong> from the new machine’s card and run it in the same Terminal. Keep Docker Desktop and the worker running while you share.</p>
+          <PublicIdentityExample command="nodeva-identity" platform="macOS" shell="Terminal" />
+          <p>Choose how much RAM to keep, set your price and availability, then select <strong>Enroll this machine</strong>. In <strong>My Machines</strong>, copy the <strong>Manual worker command</strong> from the new machine’s card and run it in the same Terminal. Keep Docker Desktop and the worker running while you share.</p>
         </li>
       </ol>
     </section>
@@ -1155,13 +1156,28 @@ function TerminalSetup({ setup }) {
         </li>
         <li className="space-y-2">
           <h3 className="font-semibold">Enroll the machine and start sharing</h3>
-          <p>Paste the output into <strong>Public identity</strong> below, choose how much RAM to keep, set your price and availability, then select <strong>Enroll this machine</strong>. In <strong>My Machines</strong>, copy the <strong>Manual worker command</strong> from the new machine’s card using the {windows ? 'Windows' : 'macOS / Linux'} option. Run it in the same {shell} window.</p>
+          <PublicIdentityExample command={identity} platform={platform} shell={shell} />
+          <p>Choose how much RAM to keep, set your price and availability, then select <strong>Enroll this machine</strong>. In <strong>My Machines</strong>, copy the <strong>Manual worker command</strong> from the new machine’s card using the {windows ? 'Windows' : 'macOS / Linux'} option. Run it in the same {shell} window.</p>
           {!windows && <p>In a new Terminal, run <code>source "$HOME/.nodeva-venv/bin/activate"</code> before starting the worker.</p>}
           <p>When the machine connects, open a second {shell} window and download the image used by the container test. Then select <strong>Worker diagnostics → Run container test</strong>.</p>
           <CommandSnippet command="docker pull alpine:3.20" copyLabel={`Copy ${platform} container test image command`} />
         </li>
       </ol>
     </section>
+  )
+}
+
+function PublicIdentityExample({ command, platform, shell }) {
+  return (
+    <>
+      <p>If you need to see your public identity again, run this in the same {shell} window.</p>
+      <CommandSnippet command={command} copyLabel={`Copy ${platform} public identity command`} />
+      <figure className="min-w-0 rounded-lg border border-[#dbe5df] bg-white p-3">
+        <figcaption className="font-semibold">Example public identity output</figcaption>
+        <pre className="mt-2 whitespace-pre-wrap break-all text-xs"><code>{`{"public_key_hex":"<your machine’s public key>","gpu_model":null,"gpu_vram_gb":null,"cpu_cores":8,"total_ram_mb":16384,"ram_gb":7.5}`}</code></pre>
+      </figure>
+      <p>Copy your own output from <code>{'{'}</code> through <code>{'}'}</code> and paste it into <strong>Public identity</strong> below. Include the entire JSON block so NODEVA can fill in your machine’s hardware details.</p>
+    </>
   )
 }
 
