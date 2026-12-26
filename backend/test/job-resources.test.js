@@ -281,6 +281,9 @@ for (const scenario of [
         const end = () => fetch(`${base}/reservations/${reservation_id}/cancel`, { method: 'POST', headers: authed(buyer.token) });
         const results = await Promise.all([end(), end()]);
         assert.deepEqual(results.map(r => r.status).sort(), [200, 409]);
+        const receipt = await results.find(r => r.ok).json();
+        assert.equal(receipt.refunded_paise, scenario.refund);
+        assert.equal(receipt.charged_paise, undefined);
       } else {
         await pool.query("UPDATE reservations SET slot=tstzrange(now()-interval '1 hour', now()) WHERE reservation_id=$1", [reservation_id]);
         await Promise.all([closeEndedBookings(), closeEndedBookings()]);

@@ -345,7 +345,6 @@ function ReservationCard({ reservation, busyId, expanded, snapshot, loading, onT
         )}
         {['completed', 'failed_user'].includes(status) && reservation.refunded_paise > 0 && (
           <p className="mt-2 text-sm text-neutral-700">
-            Charged ₹{((reservation.quoted_paise - refundPaise) / 100).toFixed(2)} for compute time.{' '}
             {reservation.refund_payment_status === 'refunded' ? `Refund issued for ${refund}.`
               : reservation.refund_payment_status === 'captured' ? `Refund of ${refund} pending.`
                 : `Unused time worth ${refund} was credited to the test ledger.`}
@@ -353,7 +352,7 @@ function ReservationCard({ reservation, busyId, expanded, snapshot, loading, onT
         )}
         {reservation.listing_retired_at && status === 'failed_provider' && (
           <p className="mt-2 text-sm text-neutral-700">
-            {refundPaise === 0 ? 'The full booking amount covered your compute usage.'
+            {refundPaise === 0 ? 'No unused-time refund.'
               : reservation.refund_payment_status === 'refunded' ? `${fullRefund ? 'Full refund' : 'Refund'} issued for ${refund}.`
                 : reservation.refund_payment_status === 'captured' ? `${fullRefund ? 'Full refund' : 'Refund'} of ${refund} pending.`
                   : fullRefund ? 'The session ended. You owe nothing for this booking.'

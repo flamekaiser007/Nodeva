@@ -79,13 +79,14 @@ test('retirement shows the full refund and distinguishes pending from issued', a
   expect(await screen.findByText('Refund of ₹21.50 pending.')).toBeVisible()
 })
 
-test('a completed job shows the actual charge and refund for unused time', async () => {
+test('a completed job shows the refund for unused time without the final charge', async () => {
   api.myReservations.mockResolvedValue({ reservations: [{ ...running, status: 'completed',
     job_status: 'succeeded', session_ended_at: '2035-01-01T12:30:00Z',
     refunded_paise: 2100, refund_payment_status: 'refunded' }] })
   render(<MyReservations defaultOpen />)
   fireEvent.click(await screen.findByRole('button', { name: /^History/ }))
-  expect(await screen.findByText('Charged ₹21.00 for compute time. Refund issued for ₹21.00.')).toBeVisible()
+  expect(await screen.findByText('Refund issued for ₹21.00.')).toBeVisible()
+  expect(screen.queryByText(/charged.*for compute time/i)).not.toBeInTheDocument()
   expect(screen.getByText('Scheduled end')).toBeVisible()
   expect(screen.getByText(/Session ended early/)).toBeVisible()
 })

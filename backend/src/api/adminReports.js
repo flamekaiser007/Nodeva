@@ -48,6 +48,8 @@ export function registerAdminReports(app, pool, auth) {
               payer.display_name AS renter_name, payer.email AS renter_email,
               recipient.display_name AS provider_name, recipient.email AS provider_email,
               r.status AS booking_status,
+              CASE WHEN m.entries > 0 THEN (COALESCE(m.provider_paise, 0) + COALESCE(m.fee_paise, 0))::bigint
+                   WHEN p.status='refunded' THEN 0 END AS charged_paise,
               COALESCE(m.provider_paise, 0)::bigint AS provider_paise,
               COALESCE(m.fee_paise, 0)::bigint AS fee_paise,
               COALESCE(rr.amount_paise, m.refund_paise,

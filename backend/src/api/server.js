@@ -1588,7 +1588,10 @@ export function createApp(pool, {
         ? payment.retry_status === 'pending' ? 'queued_for_retry' : 'processing'
         : payment?.gateway === 'razorpay' && payment.payment_status === 'refunded'
           ? 'refunded' : 'not_applicable';
-      res.json({ ...result, refund_status: refundStatus });
+      res.json({
+        reservation_id: result.reservation_id, status: result.status,
+        refunded_paise: result.refunded_paise, refund_status: refundStatus,
+      });
     } catch (e) { next(e); }
   });
 

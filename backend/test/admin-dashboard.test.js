@@ -107,6 +107,7 @@ test('admin reports require an approved account and show the actual payment spli
   const row = (await report.json()).rows.find(item => item.payment_id === payment_id);
   assert.deepEqual([row.renter_email,row.provider_email,row.amount_paise,row.provider_paise,row.fee_paise,row.refund_paise],
     [renter.email,provider.email,4300,1935,215,2150]);
+  assert.equal(row.charged_paise, 2150);
   const earnings = async (query, headers = auth) => request(adminRoute + '/earnings?' + query, 'GET', undefined, headers);
   assert.equal((await earnings('', {})).status, 401);
   const fees = await (await earnings('source=razorpay')).json();
