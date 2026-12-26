@@ -5,9 +5,26 @@ import Brand from './Brand'
 import PublicFooter from './PublicFooter'
 
 const rentalSteps = [
-  { title: 'Find a machine', description: 'Start with a workload preset or set your own CPU, RAM, GPU memory, and hourly budget.' },
-  { title: 'Reserve a window', description: 'Choose a time and review the quoted total. If your time is taken, check the next matching slot.' },
-  { title: 'Submit and monitor', description: 'Run a container job and check its output, GPU attachment, and sampled peak memory where available.' },
+  {
+    title: 'Find a machine',
+    description: 'Open Discover and pick a workload preset, or set your own CPU, RAM, GPU memory, and hourly budget.',
+  },
+  {
+    title: 'Reserve a window',
+    description: 'Sign in, choose when you want to start and how long you need the machine, then review the quoted total before confirming the booking.',
+  },
+  {
+    title: 'Run and monitor jobs',
+    description: 'In My Compute → Active, open the booking and choose a template or enter a command. Select Submit Job when your slot opens. Review the result, then select Run another job if you want to use more of the same booking.',
+  },
+  {
+    title: 'End the session',
+    description: 'Check compute time used and the estimated refund in My Compute → Active. Select End session when you’re done. NODEVA settles the booking when you end it or the slot expires. If you end early, the refund estimate includes the NODEVA fee deducted from your unused balance.',
+  },
+  {
+    title: 'Check your refund in Bill',
+    description: 'Open Bill → Renter refunds to see any unused-time refund and its status. Entries marked NODEVA test ledger are test credits.',
+  },
 ]
 
 const questions = [

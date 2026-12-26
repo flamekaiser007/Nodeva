@@ -291,6 +291,13 @@ test('the renter and provider walkthroughs expand independently', () => {
   expect(booking).toHaveAttribute('aria-expanded', 'true')
   expect(provider).toHaveAttribute('aria-expanded', 'true')
   expect(screen.getByText(/review the quoted total/)).toBeVisible()
+  fireEvent.click(screen.getByRole('button', { name: 'Run and monitor jobs' }))
+  expect(screen.getByText(/use more of the same booking/)).toBeVisible()
+  fireEvent.click(screen.getByRole('button', { name: 'End the session' }))
+  expect(screen.getByText(/check compute time used and the estimated refund/i)).toBeVisible()
+  fireEvent.click(screen.getByRole('button', { name: 'Check your refund in Bill' }))
+  expect(screen.getByText(/Bill → Renter refunds/)).toBeVisible()
+  expect(provider).toHaveAttribute('aria-expanded', 'true')
 })
 
 test('Bill shows provider credits and renter refunds in their respective histories', async () => {
