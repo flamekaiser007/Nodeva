@@ -43,6 +43,22 @@ export function meteredCharge(quotedPaise, pricePaiseHr, computeSeconds, {
   return Math.min(metered, quotedPaise);
 }
 
+// The platform fee is based on metered compute. A renter who ends early
+// pays it from the unused balance, capped by that balance.
+export function sessionShares(quotedPaise, usagePaise, renterEndedEarly) {
+  const { platform, provider } = split(usagePaise);
+  if (renterEndedEarly) {
+    const charged = usagePaise + Math.min(platform, quotedPaise - usagePaise);
+    return { charged, provider: usagePaise, refund: quotedPaise - charged };
+  }
+  return { charged: usagePaise, provider, refund: quotedPaise - usagePaise };
+}
+
+export function sessionUsageCharge(reservation, seconds, failed) {
+  return meteredCharge(reservation.quoted_paise, reservation.price_paise_hr, seconds,
+    { minimumMinutes: failed ? 5 : 0 });
+}
+
 // Claim due earnings and post both sides of the transfer in one statement.
 // A rollback restores the claim. Concurrent sweeps skip locked reservations.
 export async function releaseProviderEarnings(pool, reservationId = null) {

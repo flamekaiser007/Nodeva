@@ -10,6 +10,14 @@ function formatDate(value) {
   return new Date(value).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' })
 }
 
+function formatComputeTime(seconds) {
+  const hours = Math.floor(seconds / 3600)
+  const minutes = Math.floor(seconds / 60) % 60
+  return [hours && `${hours}h`, minutes && `${minutes}m`, `${seconds % 60}s`].filter(Boolean).join(' ')
+}
+
+const formatPaise = (paise) => `₹${(paise / 100).toFixed(2)}`
+
 export default function MyReservations({ defaultOpen = false, onBrowse, onOpenBooking, openBookingIds = [] }) {
   const [reservations, setReservations] = useState([])
   const [loading, setLoading] = useState(true)
@@ -67,10 +75,10 @@ export default function MyReservations({ defaultOpen = false, onBrowse, onOpenBo
     const message = reservation.status === 'running'
       ? reservation.verification_group_id
         ? 'Request cancellation of all active jobs in this verification group? Used compute time may still be charged.'
-        : 'End this session and stop the running job? NODEVA will charge for compute used and refund the rest.'
+        : 'End this session and stop the running job? NODEVA will deduct compute used and its fee before refunding the remaining balance.'
       : reservation.status === 'held'
       ? 'Cancel this unpaid reservation hold?'
-      : 'End this session? NODEVA will charge for compute used and refund the rest.'
+      : 'End this session? NODEVA will deduct compute used and its fee before refunding the remaining balance.'
     if (!window.confirm(message)) return
     setBusyId(reservation.reservation_id)
     setError(null)
@@ -278,6 +286,26 @@ function ReservationCard({ reservation, busyId, expanded, snapshot, loading, onT
           <div><dt className="text-xs text-neutral-500">Job status</dt><dd className="mt-0.5 font-medium text-neutral-800">{jobLabel}</dd></div>
           <div><dt className="text-xs text-neutral-500">Quoted total</dt><dd className="mt-0.5 font-medium tabular-nums text-neutral-800">{quoted}</dd></div>
         </dl>
+        {isActive(reservation) && reservation.compute_seconds != null && (
+          <div className="mt-3 rounded-xl border border-[#dbe5df] px-3 py-3 text-sm">
+            <dl className="grid grid-cols-2 gap-3">
+              <div>
+                <dt className="text-xs text-neutral-600">Compute time used</dt>
+                <dd className="mt-0.5 font-semibold tabular-nums">{formatComputeTime(reservation.compute_seconds)}</dd>
+              </div>
+              {reservation.estimated_refund_paise != null && <div>
+                <dt className="text-xs text-neutral-600">Estimated refund if you end now</dt>
+                <dd className="mt-0.5 font-semibold tabular-nums">{formatPaise(reservation.estimated_refund_paise)}</dd>
+              </div>}
+            </dl>
+            {reservation.estimated_refund_paise != null && (
+              <p className="mt-2 text-xs text-neutral-600">
+                Includes a {formatPaise(reservation.estimated_nodeva_fee_paise)} NODEVA fee from your unused balance.
+                {status === 'running' && ' The final refund depends on when the job stops.'}
+              </p>
+            )}
+          </div>
+        )}
         <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
           <button type="button" onClick={onToggle} aria-expanded={expanded} aria-controls={`reservation-details-${id}`}
             className="flex items-center gap-1 rounded-md border border-neutral-200 px-3 py-1.5 text-sm font-medium text-neutral-800 hover:bg-neutral-50">

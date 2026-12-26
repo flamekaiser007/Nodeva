@@ -393,7 +393,7 @@ function NodeCard({ node, onRefresh, onSchedule }) {
   const [error, setError] = useState(null)
 
   async function handleRemove() {
-    if (!window.confirm(`Retire ${node.gpu_model || 'CPU-only node'}? This ends active jobs, cancels upcoming bookings and refunds affected renters in full.`)) return
+    if (!window.confirm(`Retire ${node.gpu_model || 'CPU-only node'}? This ends active jobs and cancels upcoming bookings. Renters get unused time back, and NODEVA deducts its fee from your earnings.`)) return
     setBusy(true); setError(null)
     try {
       await api.retireNode(node.node_id)

@@ -79,10 +79,10 @@ export default function ActiveReservation({ reservation, onSettled }) {
 
   async function cancel() {
     const warning = status === 'running'
-      ? 'End this session and stop the running job? NODEVA will charge for compute used and refund the rest.'
+      ? 'End this session and stop the running job? NODEVA will deduct compute used and its fee before refunding the remaining balance.'
       : status === 'held'
       ? 'Cancel this unpaid reservation hold? If a payment was captured during checkout, it will be refunded.'
-      : 'End this session? NODEVA will charge for compute used and refund the rest.'
+      : 'End this session? NODEVA will deduct compute used and its fee before refunding the remaining balance.'
     if (!window.confirm(warning)) return
     setBusy(true); setError(null); setCancelMessage(null)
     try {

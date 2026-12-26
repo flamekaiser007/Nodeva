@@ -216,9 +216,9 @@ async function submitJob(buyer, reservationId, partnerId, useGpu = false) {
 }
 
 for (const scenario of [
-  { name: 'early', seconds: 900, refund: 2150, provider: 1935 },
+  { name: 'early', seconds: 900, refund: 1935, provider: 2150 },
   { name: 'at expiry', seconds: 900, refund: 2150, provider: 1935 },
-  { name: 'during a job', seconds: 900, refund: 2150, provider: 1935 },
+  { name: 'during a job', seconds: 900, refund: 1935, provider: 2150 },
   { name: 'on time', seconds: 3600, refund: 0, provider: 3870 },
 ]) {
   test(`a session ending ${scenario.name} settles both shares once`, { skip }, async (t) => {
@@ -243,6 +243,9 @@ for (const scenario of [
       }
       assert.equal((await booking()).status, 'confirmed');
       assert.equal((await booking()).refunded_paise, null);
+      assert.equal((await booking()).compute_seconds, 900);
+      assert.equal((await booking()).estimated_refund_paise, 3117);
+      assert.equal((await booking()).estimated_nodeva_fee_paise, 108);
       assert.equal((await earnings()).available_paise, 0);
       assert.deepEqual(refunds, []);
       assert.equal((await submitJob(buyer, reservation_id)).status, 202);
@@ -333,7 +336,7 @@ test('a paid slot without a job closes at its end without counting a job', { ski
   assert.equal(result.reputation.jobs_total, 0);
 });
 
-test('a provider stop leaves the booking intact until retirement refunds the entire payment once', { skip }, async () => {
+test('a provider stop leaves the booking intact until retirement refunds unused time once', { skip }, async () => {
   const { buyer, worker, providerAuth, reservation_id } = await setUpConfirmedReservation({ cpuCores: 4, ramMb: 8192 });
   const paymentRef = `pay_${crypto.randomUUID()}`;
   await pool.query("UPDATE payments SET gateway='razorpay', gateway_ref=$2 WHERE reservation_id=$1", [reservation_id, paymentRef]);
@@ -351,6 +354,7 @@ test('a provider stop leaves the booking intact until retirement refunds the ent
   assert.equal(booking.job.provider_stopped, true);
   const queued = await pool.query('SELECT 1 FROM refund_retries WHERE reservation_id=$1', [reservation_id]);
   assert.equal(queued.rowCount, 0);
+  await pool.query('UPDATE jobs SET compute_seconds=900 WHERE job_id=$1', [stop.job_id]);
   const retire = () => fetch(`${base}/nodes/${worker.nodeId}/retire`, { method: 'POST', headers: authed(providerAuth.token) });
   assert.equal((await retire()).status, 200);
   assert.equal((await retire()).status, 200);
@@ -361,7 +365,10 @@ test('a provider stop leaves the booking intact until retirement refunds the ent
   const gateway = { isConfigured: true, refund: async (ref, amount) => refunds.push([ref, amount]) };
   await processRefundRetries(pool, gateway);
   await processRefundRetries(pool, gateway);
-  assert.deepEqual(refunds.filter(([ref]) => ref === paymentRef), [[paymentRef, 4300]]);
+  assert.deepEqual(refunds.filter(([ref]) => ref === paymentRef), [[paymentRef, 3225]]);
+  const { rows: [earnings] } = await pool.query(
+    'SELECT charge_paise, provider_paise FROM provider_earnings WHERE reservation_id=$1', [reservation_id]);
+  assert.deepEqual(earnings, { charge_paise: 1075, provider_paise: 967 });
   const { rows } = await pool.query("SELECT count(*)::int AS count FROM ledger_transactions WHERE reservation_id=$1 AND kind='settle'", [reservation_id]);
   assert.equal(rows[0].count, 1);
 });

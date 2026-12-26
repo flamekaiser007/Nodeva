@@ -26,6 +26,17 @@ beforeEach(() => {
 
 afterEach(() => vi.restoreAllMocks())
 
+test('Active shows metered compute and the estimated refund after the NODEVA fee', async () => {
+  api.myReservations.mockResolvedValue({ reservations: [{
+    ...running, compute_seconds: 125, estimated_refund_paise: 3969, estimated_nodeva_fee_paise: 21,
+  }] })
+  render(<MyReservations defaultOpen />)
+  expect(await screen.findByText('2m 5s')).toBeVisible()
+  expect(screen.getByText('Estimated refund if you end now')).toBeVisible()
+  expect(screen.getByText('₹39.69')).toBeVisible()
+  expect(screen.getByText(/₹0.21 NODEVA fee/)).toBeVisible()
+})
+
 test('lets renters opt into idle release and shows released bookings in History', async () => {
   const booking = {
     ...running, status: 'confirmed', job_status: null, has_job: false,

@@ -16,7 +16,7 @@ import { admitReceipt } from '../lib/verify.js';
 import { searchCandidates, browseCatalogue } from '../marketplace/nodeStore.js';
 import { rentableResources } from '../marketplace/capacity.js';
 import { nextBookableSlot, rank, subtractBusy } from '../marketplace/scheduler.js';
-import { quote, split, meteredCharge, releaseProviderEarnings } from '../payments/settle.js';
+import { quote, meteredCharge, releaseProviderEarnings, sessionShares, sessionUsageCharge } from '../payments/settle.js';
 import { S, canTransition, SETTLEMENT } from '../reservations/machine.js';
 import { expireStaleHolds } from '../reservations/reconciler.js';
 import { reputationEffect } from '../providers/reputation.js';
@@ -47,6 +47,7 @@ import {
 // CHECK constraint on jobs.status.
 const TERMINAL_JOB_STATUSES = new Set(
   ['succeeded', 'failed_user', 'failed_provider', 'timed_out', 'cancelled']);
+const METERED_JOB = "(provider_stopped OR status IN ('succeeded','failed_user','timed_out'))";
 const IDLE_RELEASE_GRACE_MINUTES = 10;
 const RECONNECT_FRACTION = 0.15;
 // Anchor the deadline to the booking at disconnect, even if a later slot
@@ -1075,7 +1076,7 @@ export function createApp(pool, {
         return Boolean(node);
       }
       const { rows: bookings } = await client.query(
-        `SELECT reservation_id, status, slot @> now() AS current_slot, upper(slot) AS ends_at FROM reservations
+        `SELECT reservation_id, status, slot @> now() AS current_slot, upper(slot) AS ends_at, upper(slot)>now() AS ends_early FROM reservations
           WHERE node_id=$1 AND status IN ('pending','held','confirmed','running')
           ORDER BY reservation_id FOR UPDATE`, [nodeId]);
       if (disconnectedAt && !bookings.some(b => b.status === S.RUNNING || (b.status === S.CONFIRMED && b.current_slot))) {
@@ -1096,14 +1097,14 @@ export function createApp(pool, {
         if (job && !job.provider_stopped && !TERMINAL_JOB_STATUSES.has(job.status)) {
           await client.query(
             `UPDATE jobs SET status='cancelled', completed_at=now(), provider_stopped=true,
-                compute_seconds=GREATEST(0, floor(extract(epoch FROM LEAST($2::timestamptz, $3::timestamptz) - started_at)))
+                compute_seconds=GREATEST(0, floor(extract(epoch FROM LEAST(COALESCE($2::timestamptz, statement_timestamp()), $3::timestamptz) - started_at)))
               WHERE job_id=$1`, [job.job_id, disconnectedAt, booking.ends_at]);
           jobs.push(job.job_id);
         }
         if (job?.verification_group_id) groups.add(job.verification_group_id);
         // Exclude idle time, outages and the grace period.
         const result = await settleReservation(pool, id, S.FAILED_PROVIDER, 0, razorpay, booking.status,
-          { retirementClient: client, prorate: Boolean(disconnectedAt) });
+          { retirementClient: client, prorate: Boolean(disconnectedAt) || booking.ends_early });
         if (result.error) throw new Error(result.error);
         if (result.refunded_paise > 0) refunds.push(id);
       }
@@ -1383,7 +1384,8 @@ export function createApp(pool, {
                 (SELECT p.status FROM payments p WHERE p.reservation_id = r.reservation_id
                   AND p.gateway = 'razorpay' AND p.status IN ('captured','refunded')
                   ORDER BY p.created_at DESC LIMIT 1) AS refund_payment_status,
-                latest.verification_group_id, latest.cancel_requested_at
+                latest.verification_group_id, latest.cancel_requested_at,
+                usage.seconds AS compute_seconds, usage.failed AS workload_failed
            FROM reservations r
            JOIN compute_nodes n ON n.node_id = r.node_id
            LEFT JOIN LATERAL (
@@ -1391,12 +1393,29 @@ export function createApp(pool, {
                FROM jobs WHERE reservation_id = r.reservation_id
               ORDER BY created_at DESC LIMIT 1
            ) latest ON true
+           LEFT JOIN LATERAL (
+             SELECT COALESCE(sum(CASE
+               WHEN ${METERED_JOB} THEN compute_seconds
+               WHEN status IN ('starting','running') AND started_at IS NOT NULL THEN
+                 GREATEST(0, floor(extract(epoch FROM
+                   LEAST(statement_timestamp(), upper(r.slot), cancel_requested_at) - started_at)))::bigint
+               ELSE 0 END), 0)::bigint AS seconds,
+               bool_or(status IN ('failed_user','timed_out')) AS failed
+               FROM jobs WHERE reservation_id=r.reservation_id
+           ) usage ON r.status IN ('confirmed','running')
           WHERE r.user_id = $1 AND (r.status IN ('running','confirmed')
             OR r.reservation_id IN (SELECT reservation_id FROM recent_reservations))
           ORDER BY (r.status = 'running') DESC,
                    (r.status IN ('held','confirmed')) DESC, lower(r.slot) DESC`,
         [req.userId, IDLE_RELEASE_GRACE_MINUTES]);
-      res.json({ reservations: rows });
+      res.json({ reservations: rows.map(({ workload_failed, ...row }) => {
+        if (row.compute_seconds == null || row.verification_group_id || row.cancel_requested_at ||
+            Date.parse(row.ends_at) <= Date.now()) return row;
+        const usage = sessionUsageCharge(row, row.compute_seconds, workload_failed);
+        const estimate = sessionShares(row.quoted_paise, usage, true);
+        return { ...row, estimated_refund_paise: estimate.refund,
+          estimated_nodeva_fee_paise: estimate.charged - estimate.provider };
+      }) });
     } catch (e) { next(e); }
   });
 
@@ -2632,7 +2651,7 @@ export async function settleReservation(pool, reservationId, outcome, computeSec
     if (!retirementClient) await client.query('BEGIN');
     const { rows } = await client.query(
       `SELECT *, idle_release_at <= clock_timestamp() AS idle_release_due,
-              upper(slot) <= clock_timestamp() AS slot_ended
+              upper(slot) <= clock_timestamp() AS slot_ended, upper(slot) AS slot_end
          FROM reservations WHERE reservation_id = $1 FOR UPDATE`, [reservationId]);
     const resv = rows[0];
     let failure;
@@ -2652,9 +2671,10 @@ export async function settleReservation(pool, reservationId, outcome, computeSec
       `SELECT count(*)::int AS jobs, bool_or(status IN ('queued','starting','running')) AS active,
               (array_agg(job_id ORDER BY created_at DESC))[1] AS latest_job_id,
               sum(compute_seconds) FILTER (WHERE job_id IS DISTINCT FROM $2::uuid
-                AND (provider_stopped OR status IN ('succeeded','failed_user','timed_out'))) AS seconds,
-              bool_or(status IN ('failed_user','timed_out')) AS failed
-         FROM jobs WHERE reservation_id=$1`, [reservationId, finalJobId ?? null]);
+                AND ${METERED_JOB}) AS seconds,
+              bool_or(status IN ('failed_user','timed_out')) AS failed,
+              bool_or(job_id=$2::uuid AND cancel_requested_at < $3::timestamptz) AS renter_cancelled
+         FROM jobs WHERE reservation_id=$1`, [reservationId, finalJobId ?? null, resv?.slot_end ?? null]);
     if (!failure && finalJobId && (usage.latest_job_id !== finalJobId || usage.active)) {
       failure = { error: 'job_superseded', status: 409 };
     }
@@ -2675,15 +2695,19 @@ export async function settleReservation(pool, reservationId, outcome, computeSec
     const providerId = providerRow.rows[0].provider_id;
 
     const rule = SETTLEMENT[outcome];
-    let chargePaise = 0;
+    let usagePaise = 0;
+    const renterEndedEarly = Boolean(endSession || usage.renter_cancelled);
     const seconds = Number(usage.seconds ?? 0) + (computeSeconds ?? 0);
-    if (endedBooking || outcome === S.COMPLETED) {
-      chargePaise = endedBooking && !usage.jobs ? resv.quoted_paise
-        : meteredCharge(resv.quoted_paise, resv.price_paise_hr, seconds, { minimumMinutes: usage.failed ? 5 : 0 });
+    if (endedBooking || outcome === S.COMPLETED || (renterEndedEarly && rule === 'settle_metered')) {
+      usagePaise = endedBooking && !usage.jobs ? resv.quoted_paise
+        : sessionUsageCharge(resv, seconds, usage.failed);
     } else if (rule === 'settle_metered' || prorate) {
-      chargePaise = meteredCharge(resv.quoted_paise, resv.price_paise_hr, seconds,
+      usagePaise = meteredCharge(resv.quoted_paise, resv.price_paise_hr, seconds,
         idleRelease || prorate ? { minimumMinutes: 0 } : undefined);
     } // refund_full and refund_per_policy leave chargePaise at 0
+
+    const { charged: chargePaise, provider: providerPaise, refund } =
+      sessionShares(resv.quoted_paise, usagePaise, renterEndedEarly);
 
     // Make the earned share available in the settlement transaction.
     if (chargePaise > 0) {
@@ -2692,9 +2716,8 @@ export async function settleReservation(pool, reservationId, outcome, computeSec
       await client.query(
         `INSERT INTO provider_earnings (reservation_id, provider_id, charge_paise, provider_paise, release_at)
          VALUES ($1, $2, $3, $4, statement_timestamp())`,
-        [reservationId, providerId, chargePaise, split(chargePaise).provider]);
+        [reservationId, providerId, chargePaise, providerPaise]);
     }
-    const refund = resv.quoted_paise - chargePaise;
     if (refund > 0) {
       const refundsAcct = await accountId(client, 'refunds', null, null);
       const txn = await client.query(
