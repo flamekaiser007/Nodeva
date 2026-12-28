@@ -25,7 +25,7 @@ import { requireJwtSecret, requireJwtVerificationSecrets, signSession } from '..
 import { requireAuth, SESSION_COOKIE } from '../auth/middleware.js';
 import { requireAdminToken } from '../auth/adminToken.js';
 import { registerBilling } from './billing.js';
-import { isDashboardAdmin, registerAdminReports, requireDashboardAdmin } from './adminReports.js';
+import { isDashboardAdmin, registerAdminReports } from './adminReports.js';
 import { generateResetToken, hashResetToken } from '../auth/passwordReset.js';
 import { rateLimit } from '../auth/rateLimit.js';
 import { checkImageAllowed } from '../jobs/imageAllowlist.js';
@@ -2281,17 +2281,25 @@ export function createApp(pool, {
     });
     // Keep the dashboard outside the public build, including its scripts and styles.
     const adminDir = resolve(staticDir, '../admin/dist');
-    const adminAuth = requireAuth(requireJwtVerificationSecrets(), pool, isBrowserOrigin, (req, res) => {
-      if (!['/', '/index.html'].includes(req.path)) return res.sendStatus(401);
-      res.status(401).type('html').send(`<!doctype html><title>NODEVA Admin</title>
-        <p><a href="/sign-in?next=admin">Sign in to NODEVA</a> to open the admin dashboard.</p>`);
-    });
+    const notFound = (req, res) => {
+      if (!['/', '/index.html'].includes(req.path)) return res.sendStatus(404);
+      res.status(404).type('html').send(`<!doctype html>
+        <html lang="en"><head><meta charset="utf-8">
+        <meta name="viewport" content="width=device-width, initial-scale=1">
+        <title>404 – Page not found</title></head>
+        <body><main><h1>404 – Page not found</h1>
+        <p><a href="/">Go to the homepage</a></p></main></body></html>`);
+    };
+    const adminAuth = requireAuth(requireJwtVerificationSecrets(), pool, isBrowserOrigin, notFound);
     app.use('/admin', (req, res, next) => {
       res.set('Cache-Control', 'private, no-store');
       res.vary('Cookie');
       res.vary('Authorization');
       next();
-    }, adminAuth, requireDashboardAdmin);
+    }, adminAuth, (req, res, next) => {
+      if (!isDashboardAdmin(req.userId)) return notFound(req, res);
+      next();
+    });
     app.get(['/admin', '/admin/index.html'], (_req, res) => {
       res.sendFile(resolve(adminDir, 'index.html'));
     });
