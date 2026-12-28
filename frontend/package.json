@@ -5,12 +5,12 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
-    "build": "vite build && vite build --config admin/vite.config.js --outDir ../dist/admin",
+    "build": "vite build && npm run build:admin",
     "lint": "oxlint",
     "preview": "vite preview",
     "test": "vitest run",
     "dev:admin": "vite --config admin/vite.config.js",
-    "build:admin": "vite build --config admin/vite.config.js"
+    "build:admin": "vite build --config admin/vite.config.js --base /admin/"
   },
   "dependencies": {
     "react": "^19.2.8",

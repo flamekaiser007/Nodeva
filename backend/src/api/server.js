@@ -25,7 +25,7 @@ import { requireJwtSecret, requireJwtVerificationSecrets, signSession } from '..
 import { requireAuth, SESSION_COOKIE } from '../auth/middleware.js';
 import { requireAdminToken } from '../auth/adminToken.js';
 import { registerBilling } from './billing.js';
-import { isDashboardAdmin, registerAdminReports } from './adminReports.js';
+import { isDashboardAdmin, registerAdminReports, requireDashboardAdmin } from './adminReports.js';
 import { generateResetToken, hashResetToken } from '../auth/passwordReset.js';
 import { rateLimit } from '../auth/rateLimit.js';
 import { checkImageAllowed } from '../jobs/imageAllowlist.js';
@@ -2279,6 +2279,26 @@ export function createApp(pool, {
       res.set({ 'X-Frame-Options': 'DENY', 'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'no-referrer' });
       next();
     });
+    // Keep the dashboard outside the public build, including its scripts and styles.
+    const adminDir = resolve(staticDir, '../admin/dist');
+    const adminAuth = requireAuth(requireJwtVerificationSecrets(), pool, isBrowserOrigin, (req, res) => {
+      if (!['/', '/index.html'].includes(req.path)) return res.sendStatus(401);
+      res.status(401).type('html').send(`<!doctype html><title>NODEVA Admin</title>
+        <p><a href="/sign-in?next=admin">Sign in to NODEVA</a> to open the admin dashboard.</p>`);
+    });
+    app.use('/admin', (req, res, next) => {
+      res.set('Cache-Control', 'private, no-store');
+      res.vary('Cookie');
+      res.vary('Authorization');
+      next();
+    }, adminAuth, requireDashboardAdmin);
+    app.get(['/admin', '/admin/index.html'], (_req, res) => {
+      res.sendFile(resolve(adminDir, 'index.html'));
+    });
+    app.use('/admin/assets', express.static(resolve(adminDir, 'assets'), {
+      cacheControl: false, index: false, redirect: false,
+    }));
+    app.use('/admin', (_req, res) => res.sendStatus(404));
     app.use(express.static(staticDir, { index: false }));
     app.get(['/', '/about', '/faq', '/how-it-works', '/discover', '/sign-in', '/sign-out', '/reset-password'], (_req, res) => {
       res.set('Cache-Control', 'no-cache');

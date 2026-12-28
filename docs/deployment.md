@@ -54,6 +54,8 @@ In the static site's Redirects/Rewrites settings, add these rewrites in order:
 | Source | Destination |
 | --- | --- |
 | `/api/*` | `https://nodeva-2.onrender.com/*` |
+| `/admin` | `https://nodeva-2.onrender.com/admin` |
+| `/admin/*` | `https://nodeva-2.onrender.com/admin/*` |
 | `/*` | `/index.html` |
 
 On Nodeva-2, set `FRONTEND_URL=https://nodeva-frontend.onrender.com` and

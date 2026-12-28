@@ -16,14 +16,16 @@ const capturedPayment = `COALESCE(r.captured_payment_id, (
    ORDER BY (paid.status='captured') DESC, paid.created_at, paid.payment_id LIMIT 1
 ))`;
 
+export function requireDashboardAdmin(req, res, next) {
+  if (!isDashboardAdmin(req.userId)) return res.status(403).json({ error: 'admin_access_required' });
+  next();
+}
+
 export function registerAdminReports(app, pool, auth) {
   app.use('/admin/dashboard', (_req, res, next) => {
     res.set('Cache-Control', 'no-store');
     next();
-  }, auth, (req, res, next) => {
-    if (!isDashboardAdmin(req.userId)) return res.status(403).json({ error: 'admin_access_required' });
-    next();
-  });
+  }, auth, requireDashboardAdmin);
 
   app.get('/admin/dashboard/sign-ins', handleReport(async (req, res) => {
     const offset = pageOffset(req.query);

@@ -100,6 +100,10 @@ export default function App() {
   }
 
   function signIn(user) {
+    if (pathname === '/sign-in' && new URLSearchParams(search).get('next') === 'admin') {
+      window.location.replace('/admin/')
+      return
+    }
     setSession(user)
     navigate('/', { replace: true })
   }
